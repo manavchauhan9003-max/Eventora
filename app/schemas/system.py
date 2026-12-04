@@ -11,3 +11,8 @@ class RootResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: Literal["ok"]
+
+
+class ReadinessResponse(BaseModel):
+    status: Literal["ready"]
+    database: Literal["up"]
