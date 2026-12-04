@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.database.session import engine
+from app.database.session import DbSession
 from app.schemas.system import HealthResponse, ReadinessResponse, RootResponse
 
 logger = logging.getLogger(__name__)
@@ -29,11 +29,10 @@ def health_check() -> HealthResponse:
 
 
 @router.get("/health/ready", response_model=ReadinessResponse)
-def readiness_check() -> ReadinessResponse:
+def readiness_check(db: DbSession) -> ReadinessResponse:
     """Readiness check: returns 200 only if the database accepts queries."""
     try:
-        with engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
+        db.execute(text("SELECT 1"))
     except SQLAlchemyError:
         logger.exception("Database readiness check failed")
         raise HTTPException(
