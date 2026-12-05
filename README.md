@@ -311,3 +311,15 @@ pip freeze | Out-File -Encoding utf8 requirements.txt
 | POST | `/api/v1/auth/logout` | Revoke a refresh token | 204 | 422 invalid body |
 | PATCH | `/api/v1/admin/users/{id}/role` | Admin only: set role to customer/organizer | 200 | 401, 403, 404, 409, 422 |
 | GET | `/api/v1/rbac-demo/{customer,organizer,admin}` | Temporary RBAC demo routes | 200 | 401, 403 |
+
+### Test database
+
+Tests run against a **separate** database and never touch `eventora_db`:
+
+```powershell
+psql -U postgres -h localhost -c "CREATE DATABASE eventora_test_db;"
+pytest
+```
+
+`tests/conftest.py` points the app at `eventora_test_db`, applies the Alembic migrations once per run,
+and truncates all tables before every test. It refuses to run against any other database or a non-local host.

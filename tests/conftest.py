@@ -1,14 +1,123 @@
-from collections.abc import Generator
+import os
 
-import pytest
-from fastapi.testclient import TestClient
+# These MUST run before any `app` module is imported: the engine is built at import time.
+TEST_DB_NAME = "eventora_test_db"
+os.environ["POSTGRES_DB"] = TEST_DB_NAME
+os.environ["ENVIRONMENT"] = "testing"
 
-from app.main import app
+from collections.abc import Callable, Generator  # noqa: E402
+
+import pytest  # noqa: E402
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from httpx import Response  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+
+from app.core.config import BASE_DIR, get_settings  # noqa: E402
+from app.core.security import hash_password  # noqa: E402
+from app.database.session import SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models.user import User, UserRole  # noqa: E402
+
+PASSWORD = "Sup3rSecret9"
+_PASSWORD_HASH = hash_password(PASSWORD)  # hashed once: Argon2 is deliberately slow
+
+
+@pytest.fixture(scope="session")
+def migrated_database() -> None:
+    """Bring the TEST database to the latest schema using the real migrations."""
+    settings = get_settings()
+    if settings.postgres_db != TEST_DB_NAME or settings.postgres_host not in {
+        "localhost",
+        "127.0.0.1",
+    }:
+        pytest.exit(
+            "Refusing to run: tests must use the local eventora_test_db database.",
+            returncode=2,
+        )
+
+    config = Config(str(BASE_DIR / "alembic.ini"))
+    config.set_main_option("script_location", (BASE_DIR / "migrations").as_posix())
+    command.upgrade(config, "head")
 
 
 @pytest.fixture
-def client() -> Generator[TestClient, None, None]:
-    """An in-process HTTP client for the app; overrides are cleared after each test."""
+def clean_db(migrated_database: None) -> None:
+    """Empty every table before each test (and restart ID counters)."""
+    with engine.begin() as connection:
+        connection.execute(
+            text("TRUNCATE users, refresh_sessions RESTART IDENTITY CASCADE")
+        )
+
+
+@pytest.fixture
+def client(clean_db: None) -> Generator[TestClient, None, None]:
+    """An in-process HTTP client; overrides are cleared after each test."""
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def make_user(clean_db: None) -> Callable[..., User]:
+    """Insert a user straight into the DB (the API can't create organizers/admins)."""
+
+    def _make(
+        email: str = "user@example.com",
+        role: UserRole | str = UserRole.CUSTOMER,
+        is_active: bool = True,
+    ) -> User:
+        with SessionLocal() as db:
+            user = User(
+                full_name="Test User",
+                email=email,
+                hashed_password=_PASSWORD_HASH,
+                role=UserRole(role),
+                is_active=is_active,
+            )
+            db.add(user)
+            db.commit()
+            return user  # loaded attributes stay readable (expire_on_commit=False)
+
+    return _make
+
+
+@pytest.fixture
+def update_user(clean_db: None) -> Callable[..., None]:
+    """Change columns of an existing user, simulating an out-of-band admin action."""
+
+    def _update(user_id: int, **fields: object) -> None:
+        with SessionLocal() as db:
+            user = db.get(User, user_id)
+            assert user is not None
+            for name, value in fields.items():
+                setattr(user, name, value)
+            db.commit()
+
+    return _update
+
+
+@pytest.fixture
+def login(client: TestClient) -> Callable[..., Response]:
+    """POST the real login form. Defaults to the password make_user assigns."""
+
+    def _login(email: str, password: str = PASSWORD) -> Response:
+        return client.post(
+            "/api/v1/auth/login", data={"username": email, "password": password}
+        )
+
+    return _login
+
+
+@pytest.fixture
+def token_for(make_user: Callable[..., User], login: Callable[..., Response]) -> Callable[..., str]:
+    """Create a user with the given role, log in, and return the access token."""
+
+    def _token_for(role: UserRole | str, email: str | None = None) -> str:
+        role = UserRole(role)
+        email = email or f"{role.value}@example.com"
+        make_user(email=email, role=role)
+        return login(email).json()["access_token"]
+
+    return _token_for
