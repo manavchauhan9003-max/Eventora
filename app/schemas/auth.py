@@ -1,0 +1,29 @@
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, EmailStr, StringConstraints, field_validator
+
+from app.core.security import validate_password_strength
+from app.utils.email import normalize_email
+
+FullName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class RegisterRequest(BaseModel):
+    # Unknown fields (e.g. "role") are rejected, not silently ignored.
+    model_config = ConfigDict(extra="forbid")
+
+    full_name: FullName
+    email: EmailStr
+    password: str
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _normalize_email(cls, value: object) -> object:
+        # Runs BEFORE EmailStr validation, so the validated value is already canonical.
+        return normalize_email(value) if isinstance(value, str) else value
+
+    @field_validator("password")
+    @classmethod
+    def _check_password(cls, value: str) -> str:
+        validate_password_strength(value)  # raises WeakPasswordError (a ValueError) -> 422
+        return value
