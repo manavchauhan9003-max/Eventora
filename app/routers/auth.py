@@ -8,6 +8,8 @@ from app.schemas.auth import RefreshRequest, RegisterRequest, TokenResponse
 from app.schemas.user import UserRead
 from app.services import auth_service
 
+from app.dependencies.auth import CurrentUser
+
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
 
@@ -74,3 +76,8 @@ def refresh(payload: RefreshRequest, db: DbSession, response: Response):
 def logout(payload: RefreshRequest, db: DbSession) -> None:
     """Revoke the given refresh token. Always 204, even for unknown tokens."""
     auth_service.logout(db, payload.refresh_token)
+
+@router.get("/me", response_model=UserRead)
+def read_current_user(current_user: CurrentUser):
+    """Return the authenticated user's profile."""
+    return current_user
