@@ -8,6 +8,9 @@ from app.database.session import DbSession
 from app.models.user import User
 from app.repositories import user_repository
 
+from collections.abc import Callable  # put this with the other imports at the top
+from app.models.user import User, UserRole  # replace the existing `from app.models.user import User` line
+
 # Relative URL: Swagger's Authorize dialog posts credentials here.
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/v1/auth/login")
 
@@ -50,3 +53,23 @@ def get_current_user(
 
 # Use in endpoints: def endpoint(current_user: CurrentUser)
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+def require_role(*allowed_roles: UserRole | str) -> Callable[..., User]:
+    """Build a dependency that admits only users whose DB role is in `allowed_roles`."""
+    if not allowed_roles:
+        raise ValueError("require_role needs at least one role")
+    allowed = frozenset(UserRole(role) for role in allowed_roles)  # typos raise here
+
+    def role_checker(current_user: CurrentUser) -> User:
+        if current_user.role not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient permissions",
+            )
+        return current_user
+
+    return role_checker
+
+
+# Ready-made aliases for endpoints that need the user object.
+AdminUser = Annotated[User, Depends(require_role(UserRole.ADMIN))]

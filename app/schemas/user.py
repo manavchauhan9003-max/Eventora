@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from app.models.user import UserRole
 
@@ -16,3 +16,24 @@ class UserRead(BaseModel):
     role: UserRole
     is_active: bool
     created_at: datetime
+
+
+class RoleUpdate(BaseModel):
+    """Body for an admin changing a user's role. Admin cannot be assigned here."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: UserRole
+
+    @field_validator("role")
+    @classmethod
+    def _admin_not_assignable(cls, value: UserRole) -> UserRole:
+        if value == UserRole.ADMIN:
+            raise ValueError("The admin role cannot be assigned through the API")
+        return value
+
+
+class AccessDemoResponse(BaseModel):
+    message: str
+    user_id: int
+    role: UserRole

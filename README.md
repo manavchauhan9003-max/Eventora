@@ -309,3 +309,5 @@ pip freeze | Out-File -Encoding utf8 requirements.txt
 | POST | `/api/v1/auth/login` | Form login (`username` = email) → access token | 200 | 401 bad credentials, 403 disabled |
 | POST | `/api/v1/auth/refresh` | Rotate refresh token → new access + refresh token | 200 | 401 invalid/expired/reused |
 | POST | `/api/v1/auth/logout` | Revoke a refresh token | 204 | 422 invalid body |
+| PATCH | `/api/v1/admin/users/{id}/role` | Admin only: set role to customer/organizer | 200 | 401, 403, 404, 409, 422 |
+| GET | `/api/v1/rbac-demo/{customer,organizer,admin}` | Temporary RBAC demo routes | 200 | 401, 403 |
