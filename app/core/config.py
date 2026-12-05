@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     jwt_algorithm: Literal["HS256"] = "HS256"
     jwt_issuer: str = "eventora"
     access_token_expire_minutes: int = Field(default=15, ge=1, le=1440)
+    access_token_expire_minutes: int = Field(default=15, ge=1, le=1440)
+    refresh_token_expire_days: int = Field(default=7, ge=1, le=90)
 
     @field_validator("secret_key")
     @classmethod

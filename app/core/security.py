@@ -5,6 +5,9 @@ import jwt
 from pwdlib import PasswordHash
 from pwdlib.exceptions import UnknownHashError
 
+import hashlib
+import secrets
+
 from app.core.config import get_settings
 
 MIN_PASSWORD_LENGTH = 8
@@ -124,3 +127,15 @@ def decode_access_token(token: str) -> dict[str, Any]:
     if claims.get("type") != ACCESS_TOKEN_TYPE:
         raise TokenError
     return claims
+
+# ----------------------------------------------------------- refresh tokens
+def generate_refresh_token() -> tuple[str, str]:
+    """Return (raw_token, token_hash). Only the hash is ever stored."""
+    raw_token = secrets.token_urlsafe(48)  # 48 random bytes = 384 bits
+    return raw_token, hash_refresh_token(raw_token)
+
+
+def hash_refresh_token(raw_token: str) -> str:
+    """SHA-256 hex digest. Fast hashing is fine: the input has 384 bits of entropy."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+

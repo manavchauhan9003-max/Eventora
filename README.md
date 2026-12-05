@@ -303,8 +303,9 @@ pip freeze | Out-File -Encoding utf8 requirements.txt
 | `JWT_ALGORITHM` | Signing algorithm (only `HS256` supported) | `HS256` |
 | `JWT_ISSUER` | `iss` claim value | `eventora` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Access token lifetime (1–1440) | `15` |
-
+| `REFRESH_TOKEN_EXPIRE_DAYS` | Refresh token lifetime (1–90) | `7` |
 
 | POST | `/api/v1/auth/register` | Create a customer account | 201 | 409 duplicate, 422 invalid |
 | POST | `/api/v1/auth/login` | Form login (`username` = email) → access token | 200 | 401 bad credentials, 403 disabled |
-
+| POST | `/api/v1/auth/refresh` | Rotate refresh token → new access + refresh token | 200 | 401 invalid/expired/reused |
+| POST | `/api/v1/auth/logout` | Revoke a refresh token | 204 | 422 invalid body |

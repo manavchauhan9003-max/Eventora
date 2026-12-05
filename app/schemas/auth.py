@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr,Field, StringConstraints, field_validator
 
 from app.core.security import validate_password_strength
 from app.utils.email import normalize_email
@@ -30,8 +30,18 @@ class RegisterRequest(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    """OAuth2-style token response. Step 6 will add a refresh token."""
+    """OAuth2-style token response."""
 
     access_token: str
+    refresh_token: str
     token_type: Literal["bearer"] = "bearer"
-    expires_in: int  # seconds until the access token expires
+    expires_in: int  # seconds until the ACCESS token expires
+
+
+class RefreshRequest(BaseModel):
+    """Body for /auth/refresh and /auth/logout."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Our tokens are 64 chars; the cap rejects junk before any work is done.
+    refresh_token: str = Field(min_length=1, max_length=200)

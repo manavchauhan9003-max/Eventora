@@ -1,3 +1,6 @@
+import uuid
+from datetime import UTC, datetime, timedelta
+
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -5,11 +8,14 @@ from app.core.config import get_settings
 from app.core.security import (
     MAX_PASSWORD_LENGTH,
     create_access_token,
+    generate_refresh_token,
     hash_password,
+    hash_refresh_token,
     verify_password,
 )
+from app.models.refresh_session import RefreshSession
 from app.models.user import User, UserRole
-from app.repositories import user_repository
+from app.repositories import refresh_session_repository, user_repository
 from app.schemas.auth import RegisterRequest, TokenResponse
 from app.utils.email import normalize_email
 
@@ -27,6 +33,10 @@ class InvalidCredentialsError(Exception):
 
 class InactiveUserError(Exception):
     """Correct credentials, but the account is disabled."""
+
+
+class InvalidRefreshTokenError(Exception):
+    """Unknown, expired, revoked or reused refresh token (deliberately indistinguishable)."""
 
 
 def register_user(db: Session, data: RegisterRequest) -> User:
@@ -54,6 +64,27 @@ def register_user(db: Session, data: RegisterRequest) -> User:
     return user
 
 
+def _issue_tokens(db: Session, user: User, family_id: uuid.UUID) -> TokenResponse:
+    """Create an access token and a new refresh session. The caller commits."""
+    settings = get_settings()
+    raw_refresh, refresh_hash = generate_refresh_token()
+    refresh_session_repository.add(
+        db,
+        RefreshSession(
+            user_id=user.id,
+            family_id=family_id,
+            token_hash=refresh_hash,
+            expires_at=datetime.now(UTC)
+            + timedelta(days=settings.refresh_token_expire_days),
+        ),
+    )
+    return TokenResponse(
+        access_token=create_access_token(user.id, user.role),
+        refresh_token=raw_refresh,
+        expires_in=settings.access_token_expire_minutes * 60,
+    )
+
+
 def login_user(db: Session, email: str, password: str) -> TokenResponse:
     # Refuse absurdly long input before spending any Argon2 time on it.
     if len(password) > MAX_PASSWORD_LENGTH:
@@ -71,8 +102,47 @@ def login_user(db: Session, email: str, password: str) -> TokenResponse:
     if not user.is_active:
         raise InactiveUserError
 
-    settings = get_settings()
-    return TokenResponse(
-        access_token=create_access_token(user.id, user.role),
-        expires_in=settings.access_token_expire_minutes * 60,
+    tokens = _issue_tokens(db, user, family_id=uuid.uuid4())  # new family per login
+    db.commit()
+    return tokens
+
+
+def refresh_tokens(db: Session, raw_token: str) -> TokenResponse:
+    """Rotate a refresh token: revoke the old one, issue a new pair."""
+    now = datetime.now(UTC)
+    session = refresh_session_repository.get_by_hash_for_update(
+        db, hash_refresh_token(raw_token)
     )
+
+    if session is None:
+        raise InvalidRefreshTokenError
+
+    if session.revoked_at is not None:
+        # An already-used token came back: possible theft. Kill the whole family.
+        refresh_session_repository.revoke_family(db, session.family_id, now)
+        db.commit()
+        raise InvalidRefreshTokenError
+
+    if session.expires_at <= now:
+        raise InvalidRefreshTokenError
+
+    user = user_repository.get_by_id(db, session.user_id)
+    if user is None or not user.is_active:
+        refresh_session_repository.revoke_family(db, session.family_id, now)
+        db.commit()
+        raise InvalidRefreshTokenError
+
+    session.revoked_at = now  # rotate: the presented token can never be used again
+    tokens = _issue_tokens(db, user, family_id=session.family_id)
+    db.commit()
+    return tokens
+
+
+def logout(db: Session, raw_token: str) -> None:
+    """Revoke a refresh token. Idempotent: unknown or already-revoked tokens are ignored."""
+    session = refresh_session_repository.get_by_hash_for_update(
+        db, hash_refresh_token(raw_token)
+    )
+    if session is not None and session.revoked_at is None:
+        session.revoked_at = datetime.now(UTC)
+        db.commit()
