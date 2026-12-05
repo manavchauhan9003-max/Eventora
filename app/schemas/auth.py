@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, StringConstraints, field_validator
 
@@ -27,3 +27,11 @@ class RegisterRequest(BaseModel):
     def _check_password(cls, value: str) -> str:
         validate_password_strength(value)  # raises WeakPasswordError (a ValueError) -> 422
         return value
+
+
+class TokenResponse(BaseModel):
+    """OAuth2-style token response. Step 6 will add a refresh token."""
+
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int  # seconds until the access token expires

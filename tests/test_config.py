@@ -3,13 +3,15 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 
-REQUIRED_ENV_VARS = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
+REQUIRED_ENV_VARS = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "SECRET_KEY")
+OPTIONAL_ENV_VARS = ("ACCESS_TOKEN_EXPIRE_MINUTES", "JWT_ISSUER", "JWT_ALGORITHM")
+VALID_SECRET = "k" * 40
 
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Remove DB variables from the environment so tests control all inputs."""
-    for name in REQUIRED_ENV_VARS:
+    """Remove relevant variables from the environment so tests control all inputs."""
+    for name in REQUIRED_ENV_VARS + OPTIONAL_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
 
 
@@ -18,6 +20,7 @@ def make_settings(**overrides) -> Settings:
         "postgres_user": "app_user",
         "postgres_password": "secret",
         "postgres_db": "test_db",
+        "secret_key": VALID_SECRET,
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)
@@ -30,6 +33,8 @@ def test_defaults_are_applied() -> None:
     assert settings.postgres_port == 5432
     assert settings.environment == "development"
     assert settings.debug is False
+    assert settings.jwt_algorithm == "HS256"
+    assert settings.access_token_expire_minutes == 15
 
 
 def test_missing_required_fields_raise_validation_error() -> None:
@@ -37,7 +42,7 @@ def test_missing_required_fields_raise_validation_error() -> None:
         Settings(_env_file=None)
 
     missing = {error["loc"][0] for error in exc_info.value.errors()}
-    assert missing == {"postgres_user", "postgres_password", "postgres_db"}
+    assert missing == {"postgres_user", "postgres_password", "postgres_db", "secret_key"}
 
 
 def test_invalid_environment_is_rejected() -> None:
@@ -65,3 +70,20 @@ def test_database_url_escapes_special_characters() -> None:
 
     assert url.startswith("postgresql+psycopg://")
     assert "p%40ss%2Fword" in url
+
+
+def test_short_secret_key_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        make_settings(secret_key="too-short")
+
+
+def test_secret_key_is_masked_in_repr() -> None:
+    settings = make_settings(secret_key="unique-secret-marker-" + "z" * 20)
+
+    assert "unique-secret-marker" not in repr(settings)
+
+
+@pytest.mark.parametrize("minutes", [0, 1441])
+def test_access_token_lifetime_out_of_range_is_rejected(minutes: int) -> None:
+    with pytest.raises(ValidationError):
+        make_settings(access_token_expire_minutes=minutes)

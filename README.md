@@ -297,3 +297,14 @@ pip freeze | Out-File -Encoding utf8 requirements.txt
 8. Phase 8: Admin and reporting
 9. Phase 9: Hardening (rate limiting, caching, logging)
 10. Phase 10: Docker, CI, full test suite, React integration
+
+
+| `SECRET_KEY` | JWT signing key, at least 32 chars. Generate: `python -c "import secrets; print(secrets.token_urlsafe(64))"` | **required** |
+| `JWT_ALGORITHM` | Signing algorithm (only `HS256` supported) | `HS256` |
+| `JWT_ISSUER` | `iss` claim value | `eventora` |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | Access token lifetime (1–1440) | `15` |
+
+
+| POST | `/api/v1/auth/register` | Create a customer account | 201 | 409 duplicate, 422 invalid |
+| POST | `/api/v1/auth/login` | Form login (`username` = email) → access token | 200 | 401 bad credentials, 403 disabled |
+

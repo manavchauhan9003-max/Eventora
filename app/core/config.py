@@ -2,12 +2,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
 # app/core/config.py -> parents[0]=core, [1]=app, [2]=project root
 BASE_DIR = Path(__file__).resolve().parents[2]
+
+MIN_SECRET_KEY_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -15,6 +17,8 @@ class Settings(BaseSettings):
         env_file=BASE_DIR / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        # Validation errors must never echo submitted values (they may be secrets).
+        hide_input_in_errors=True,
     )
 
     # Application
@@ -28,6 +32,21 @@ class Settings(BaseSettings):
     postgres_host: str = "localhost"
     postgres_port: int = Field(default=5432, ge=1, le=65535)
     postgres_db: str
+
+    # JWT
+    secret_key: SecretStr
+    jwt_algorithm: Literal["HS256"] = "HS256"
+    jwt_issuer: str = "eventora"
+    access_token_expire_minutes: int = Field(default=15, ge=1, le=1440)
+
+    @field_validator("secret_key")
+    @classmethod
+    def _secret_key_long_enough(cls, value: SecretStr) -> SecretStr:
+        if len(value.get_secret_value()) < MIN_SECRET_KEY_LENGTH:
+            raise ValueError(
+                f"SECRET_KEY must be at least {MIN_SECRET_KEY_LENGTH} characters"
+            )
+        return value
 
     @property
     def database_url(self) -> URL:

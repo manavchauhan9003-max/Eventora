@@ -1,8 +1,15 @@
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import jwt
 from pwdlib import PasswordHash
 from pwdlib.exceptions import UnknownHashError
 
+from app.core.config import get_settings
+
 MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_LENGTH = 128
+ACCESS_TOKEN_TYPE = "access"
 
 # Tiny denylist; extend later or replace with a breached-password check.
 _COMMON_PASSWORDS = frozenset(
@@ -24,6 +31,7 @@ _COMMON_PASSWORDS = frozenset(
 _password_hash = PasswordHash.recommended()
 
 
+# ---------------------------------------------------------------- passwords
 class WeakPasswordError(ValueError):
     """Raised when a password does not meet the policy."""
 
@@ -58,3 +66,61 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     except UnknownHashError:
         # Corrupt or non-Argon2 value in the DB: treat as "does not match".
         return False
+
+
+# ------------------------------------------------------------------- tokens
+class TokenError(Exception):
+    """The token is invalid for any reason (bad signature, malformed, wrong type...)."""
+
+
+class TokenExpiredError(TokenError):
+    """The token was valid but has expired."""
+
+
+def create_access_token(
+    user_id: int,
+    role: str,
+    expires_delta: timedelta | None = None,
+) -> str:
+    """Create a signed JWT access token. `expires_delta` exists mainly for tests."""
+    settings = get_settings()
+    now = datetime.now(UTC)
+    lifetime = (
+        expires_delta
+        if expires_delta is not None
+        else timedelta(minutes=settings.access_token_expire_minutes)
+    )
+    payload = {
+        "sub": str(user_id),  # JWT spec: subject is a string
+        "role": str(role),
+        "type": ACCESS_TOKEN_TYPE,
+        "iss": settings.jwt_issuer,
+        "iat": now,
+        "exp": now + lifetime,
+    }
+    return jwt.encode(
+        payload,
+        settings.secret_key.get_secret_value(),
+        algorithm=settings.jwt_algorithm,
+    )
+
+
+def decode_access_token(token: str) -> dict[str, Any]:
+    """Verify signature, expiry, issuer, required claims and token type."""
+    settings = get_settings()
+    try:
+        claims = jwt.decode(
+            token,
+            settings.secret_key.get_secret_value(),
+            algorithms=[settings.jwt_algorithm],  # pinned, never read from the token
+            issuer=settings.jwt_issuer,
+            options={"require": ["exp", "iat", "sub", "iss"]},
+        )
+    except jwt.ExpiredSignatureError as exc:  # must come before the base class
+        raise TokenExpiredError from exc
+    except jwt.InvalidTokenError as exc:
+        raise TokenError from exc
+
+    if claims.get("type") != ACCESS_TOKEN_TYPE:
+        raise TokenError
+    return claims
