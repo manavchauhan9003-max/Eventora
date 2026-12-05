@@ -1,0 +1,299 @@
+# Eventora – Event Booking & Management Platform
+
+A multi-role event booking backend built with FastAPI, PostgreSQL and SQLAlchemy 2.0.
+
+**Roles (planned):**
+
+- **Customer** – browse events, book tickets, pay, receive QR tickets
+- **Organizer** – create and manage events, ticket categories, bookings and revenue
+- **Administrator** – manage users, approve events, monitor transactions
+
+## Tech stack
+
+| Area | Technology |
+|---|---|
+| Language | Python 3.12+ |
+| Web framework | FastAPI + Uvicorn (ASGI) |
+| Database | PostgreSQL |
+| ORM | SQLAlchemy 2.0 (synchronous) with the `psycopg` (v3) driver |
+| Validation / config | Pydantic v2, pydantic-settings |
+| Migrations | Alembic |
+| Testing | Pytest, HTTPX (`TestClient`) |
+
+Planned for later phases: JWT authentication, Redis, Celery, Razorpay (test mode), Docker, React frontend.
+
+## Project status
+
+**Phase 1 – Project setup & backend architecture: complete**
+
+- [x] Environment and project initialization
+- [x] FastAPI app with root and health endpoints
+- [x] Configuration with pydantic-settings
+- [x] PostgreSQL integration
+- [x] Declarative base, session dependency, connection pool
+- [x] Alembic migrations (baseline revision)
+- [x] Pytest suite
+
+## Project structure
+
+```text
+Eventora/
+├── app/
+│   ├── __init__.py
+│   ├── main.py              # App creation and router wiring only
+│   ├── core/
+│   │   └── config.py        # Settings (pydantic-settings)
+│   ├── database/
+│   │   ├── base.py          # Declarative Base + constraint naming convention
+│   │   └── session.py       # Engine, connection pool, SessionLocal, get_db, DbSession
+│   ├── models/              # SQLAlchemy models (empty until Phase 2)
+│   ├── schemas/
+│   │   └── system.py        # Pydantic response models
+│   ├── routers/
+│   │   └── system.py        # Root, health and readiness endpoints
+│   ├── services/            # Business logic (later phases)
+│   ├── repositories/        # Database queries (later phases)
+│   └── utils/
+├── migrations/              # Alembic environment and versions
+├── tests/
+│   ├── conftest.py          # Shared fixtures (test client)
+│   ├── test_system.py       # Endpoint and database tests
+│   └── test_config.py       # Settings validation tests
+├── docs/
+├── alembic.ini
+├── pytest.ini
+├── requirements.txt
+├── .env.example
+├── .gitignore
+└── README.md
+```
+
+### Layered architecture
+
+```text
+HTTP request
+   → routers/        HTTP layer: parse request, return response
+   → services/       business rules
+   → repositories/   database access
+   → models/         SQLAlchemy table definitions
+
+schemas/   Pydantic request/response models
+core/      configuration and shared settings
+database/  engine, session, base class
+```
+
+## Prerequisites
+
+- Windows with PowerShell (commands below are PowerShell)
+- Python 3.12 or newer
+- Git
+- PostgreSQL (16 or 17) running on `localhost:5432`
+
+## Local setup
+
+### 1. Clone and enter the project
+
+```powershell
+git clone <your-repo-url> Eventora
+cd Eventora
+```
+
+### 2. Create and activate a virtual environment
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+If PowerShell blocks the script, run this once:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
+```
+
+### 3. Install dependencies
+
+```powershell
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+### 4. Configure environment variables
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Open `.env` and set `POSTGRES_PASSWORD` to your real PostgreSQL password.
+
+### 5. Create the database
+
+```powershell
+psql -U postgres -h localhost -c "CREATE DATABASE eventora_db;"
+```
+
+If `psql` is not recognized, add PostgreSQL to PATH for this terminal (adjust the version folder):
+
+```powershell
+$env:Path += ";C:\Program Files\PostgreSQL\17\bin"
+```
+
+### 6. Apply migrations
+
+```powershell
+alembic upgrade head
+```
+
+### 7. Run the server
+
+```powershell
+uvicorn app.main:app --reload
+```
+
+- API: http://127.0.0.1:8000
+- Swagger UI: http://127.0.0.1:8000/docs
+- ReDoc: http://127.0.0.1:8000/redoc
+- OpenAPI schema: http://127.0.0.1:8000/openapi.json
+
+`--reload` is for development only.
+
+## Configuration
+
+All configuration is loaded once through `app/core/config.py` (`get_settings()`).
+Values come from OS environment variables first, then the `.env` file, then defaults.
+The app refuses to start if a required variable is missing or invalid.
+
+| Variable | Description | Default |
+|---|---|---|
+| `APP_NAME` | API title shown in docs | `Eventora API` |
+| `ENVIRONMENT` | `development`, `testing` or `production` | `development` |
+| `DEBUG` | Enable debug mode | `false` |
+| `POSTGRES_USER` | Database user | **required** |
+| `POSTGRES_PASSWORD` | Database password | **required** |
+| `POSTGRES_HOST` | Database host | `localhost` |
+| `POSTGRES_PORT` | Database port (1–65535) | `5432` |
+| `POSTGRES_DB` | Database name | **required** |
+
+Notes:
+
+- `.env` is git-ignored. Never commit real secrets. Commit only `.env.example`.
+- The database URL is built with `sqlalchemy.engine.URL.create`, which escapes special characters in passwords.
+- The password is stored as `SecretStr`, so it is masked in logs and `repr`.
+- When adding a new variable, update `.env.example` and this table.
+
+## API endpoints
+
+| Method | Path | Purpose | Success | Failure |
+|---|---|---|---|---|
+| GET | `/` | Welcome message and docs link | 200 | – |
+| GET | `/health` | Liveness: process is running (no DB check) | 200 `{"status": "ok"}` | – |
+| GET | `/health/ready` | Readiness: database accepts queries | 200 `{"status": "ready", "database": "up"}` | 503 `{"detail": "Database unavailable"}` |
+
+Quick check from PowerShell:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/
+Invoke-RestMethod http://127.0.0.1:8000/health
+Invoke-RestMethod http://127.0.0.1:8000/health/ready
+```
+
+## Database architecture
+
+- **Sync SQLAlchemy** is used deliberately. Endpoints are `def`, so FastAPI runs them in a threadpool and blocking DB calls are safe. It keeps transactions and row locking simple, and it works naturally with Alembic, Celery and Pytest.
+- **One engine** (shared) with explicit pool settings in `app/database/session.py`:
+
+  | Setting | Value | Meaning |
+  |---|---|---|
+  | `pool_pre_ping` | `True` | Test a connection before lending it out |
+  | `pool_size` | 5 | Connections kept open |
+  | `max_overflow` | 10 | Extra temporary connections |
+  | `pool_timeout` | 30 | Seconds to wait for a free connection |
+  | `pool_recycle` | 1800 | Replace connections older than 30 minutes |
+
+  Maximum DB connections ≈ `workers × (pool_size + max_overflow)`. Keep this below PostgreSQL's `max_connections`.
+- **One session per request** via the `get_db` dependency. Use it in endpoints as `db: DbSession`.
+- `get_db` never commits. The service layer decides when to commit. Closing a session rolls back uncommitted work.
+- **Constraint naming convention** is defined on `Base.metadata` so Alembic migrations are predictable.
+- Use SQLAlchemy 2.0 style only: `select()` with `db.execute()` / `db.scalars()`, and `Mapped` / `mapped_column`. Do not use `session.query()`.
+
+## Migrations (Alembic)
+
+Alembic reads the database URL from the app settings (not from `alembic.ini`) and uses `Base.metadata` from the models.
+
+```powershell
+alembic upgrade head                           # apply all migrations
+alembic revision --autogenerate -m "message"   # create a migration from model changes
+alembic downgrade -1                           # undo the last migration
+alembic downgrade base                         # undo everything
+alembic current                                # show the applied revision
+alembic history --verbose                      # show the revision chain
+```
+
+Rules:
+
+1. **Every new model must be imported in `app/models/__init__.py`**, otherwise autogenerate cannot see it and produces an empty migration.
+2. **Always review generated migrations before applying them.** Autogenerate cannot detect renames (it emits drop + add, which deletes data).
+3. **Never edit a migration that has already been applied.** Create a new one instead.
+4. Never use `Base.metadata.create_all()` alongside Alembic.
+
+## Tests
+
+```powershell
+pytest                          # run all tests
+pytest -v                       # verbose
+pytest -x                       # stop at first failure
+pytest -k readiness -v          # only tests whose name contains "readiness"
+pytest tests/test_config.py -v  # one file
+```
+
+- `tests/test_system.py` – endpoint tests plus database integration tests, including a simulated database outage (via `app.dependency_overrides`) that checks the 503 response does not leak internal error details.
+- `tests/test_config.py` – settings validation (defaults, required fields, invalid values, secret masking, URL escaping). These tests pass `_env_file=None` and use `monkeypatch`, so they ignore your real `.env` and shell variables.
+- Integration tests need PostgreSQL running and `.env` configured.
+- Current tests only read from the development database (`SELECT 1`). A dedicated `eventora_test_db` will be added before tests start writing data (Phase 2).
+
+## Git workflow
+
+Commit in small steps using Conventional Commit prefixes:
+
+```powershell
+git add .
+git commit -m "feat: add something"   # also: fix:, chore:, docs:, test:, refactor:
+```
+
+`.venv/` and `.env` are git-ignored. After installing a new package, refresh the pinned dependencies:
+
+```powershell
+pip freeze | Out-File -Encoding utf8 requirements.txt
+```
+
+(Use `Out-File -Encoding utf8`. In Windows PowerShell 5.1, `>` writes UTF-16, which `pip install -r` cannot read.)
+
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `running scripts is disabled` | PowerShell execution policy | `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned` |
+| `ModuleNotFoundError: No module named 'app'` | Wrong working directory | Run commands from the project root |
+| `'uvicorn' is not recognized` | venv not active | Activate it, or use `python -m uvicorn app.main:app --reload` |
+| `ValidationError ... Field required` on startup | `.env` missing, misnamed or incomplete | Check `.env` is in the project root and has all required variables |
+| `password authentication failed` | Wrong `POSTGRES_PASSWORD` | Fix `.env`, restart the server (settings are cached at startup) |
+| `database "eventora_db" does not exist` | Database not created | Run the `CREATE DATABASE` command |
+| `connection refused` | PostgreSQL service stopped | `Get-Service -Name "postgresql*"`, then `Start-Service` (as Administrator) |
+| `/health/ready` returns 503 | Database unreachable | Check the Uvicorn terminal for the logged traceback |
+| `Target database is not up to date` | Unapplied migrations | `alembic upgrade head` |
+| Alembic autogenerate is empty | Model not imported | Add the import to `app/models/__init__.py` |
+| `QueuePool limit ... reached` | Sessions not being closed | Use `DbSession` or `with SessionLocal()` |
+| Port 8000 already in use | Old server still running | Stop it, or use `--port 8001` |
+
+## Roadmap
+
+1. ~~Phase 1: Project setup & backend architecture~~
+2. Phase 2: Users, authentication (JWT), role-based access control
+3. Phase 3: Events and organizer management, admin approval
+4. Phase 4: Ticket categories and inventory
+5. Phase 5: Bookings with concurrency-safe reservation
+6. Phase 6: Razorpay test-mode payments, webhooks, idempotency
+7. Phase 7: Redis and Celery (emails, QR tickets, booking expiry)
+8. Phase 8: Admin and reporting
+9. Phase 9: Hardening (rate limiting, caching, logging)
+10. Phase 10: Docker, CI, full test suite, React integration
