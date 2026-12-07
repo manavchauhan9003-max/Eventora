@@ -73,3 +73,22 @@ def require_role(*allowed_roles: UserRole | str) -> Callable[..., User]:
 
 # Ready-made aliases for endpoints that need the user object.
 AdminUser = Annotated[User, Depends(require_role(UserRole.ADMIN))]
+
+# Same login URL, but a missing header yields None instead of a 401.
+oauth2_scheme_optional = OAuth2PasswordBearer(
+    tokenUrl="api/v1/auth/login", auto_error=False
+)
+
+
+def get_optional_user(
+    token: Annotated[str | None, Depends(oauth2_scheme_optional)],
+    db: DbSession,
+) -> User | None:
+    """Anonymous -> None. Valid token -> User. Bad token -> 401/403 (never silently anonymous)."""
+    if token is None:
+        return None
+    return get_current_user(token, db)
+
+
+# Use in public endpoints that behave differently for logged-in users.
+OptionalUser = Annotated[User | None, Depends(get_optional_user)]
