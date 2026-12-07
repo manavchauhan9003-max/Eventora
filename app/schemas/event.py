@@ -1,0 +1,112 @@
+from typing import Annotated
+from urllib.parse import urlparse
+
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
+
+from app.models.event import EventStatus
+from app.schemas.category import CategoryRead
+
+Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200)]
+Description = Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=5000)]
+Venue = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Address = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+Locality = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+def _require_http_url(value: str) -> str:
+    parsed = urlparse(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("Must be an http or https URL")
+    return value
+
+
+BannerUrl = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=500),
+    AfterValidator(_require_http_url),
+]
+
+
+class EventCreate(BaseModel):
+    """No status, organizer_id or slug: the server decides those."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: Title
+    description: Description
+    category_id: int = Field(gt=0)
+    venue_name: Venue
+    address: Address
+    city: Locality
+    state: Locality
+    country: Locality
+    start_datetime: AwareDatetime
+    end_datetime: AwareDatetime
+    banner_image_url: BannerUrl | None = None
+
+    @model_validator(mode="after")
+    def _end_after_start(self) -> "EventCreate":
+        if self.end_datetime <= self.start_datetime:
+            raise ValueError("end_datetime must be after start_datetime")
+        return self
+
+
+class EventUpdate(BaseModel):
+    """Partial update: only the fields sent are changed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: Title | None = None
+    description: Description | None = None
+    category_id: int | None = Field(default=None, gt=0)
+    venue_name: Venue | None = None
+    address: Address | None = None
+    city: Locality | None = None
+    state: Locality | None = None
+    country: Locality | None = None
+    start_datetime: AwareDatetime | None = None
+    end_datetime: AwareDatetime | None = None
+    banner_image_url: BannerUrl | None = None
+
+    @model_validator(mode="after")
+    def _validate_sent_fields(self) -> "EventUpdate":
+        if not self.model_fields_set:
+            raise ValueError("At least one field must be provided")
+        # Only the banner may be cleared with null.
+        for name in self.model_fields_set - {"banner_image_url"}:
+            if getattr(self, name) is None:
+                raise ValueError(f"{name} cannot be null")
+        return self
+
+
+class EventRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    organizer_id: int
+    category: CategoryRead
+    title: str
+    slug: str
+    description: str
+    venue_name: str
+    address: str
+    city: str
+    state: str
+    country: str
+    start_datetime: AwareDatetime
+    end_datetime: AwareDatetime
+    banner_image_url: str | None
+    status: EventStatus
+    rejection_reason: str | None
+    submitted_at: AwareDatetime | None
+    published_at: AwareDatetime | None
+    created_at: AwareDatetime
+    updated_at: AwareDatetime

@@ -4,8 +4,9 @@ from fastapi.testclient import TestClient
 from app.core.security import create_access_token
 from app.models.user import UserRole
 
-DEMO = "/api/v1/rbac-demo"
-USERS = "/api/v1/admin/users"
+API = "/api/v1"
+ORGANIZER_AREA = f"{API}/events/my-events"
+USERS = f"{API}/admin/users"
 CUSTOMER, ORGANIZER, ADMIN = UserRole.CUSTOMER, UserRole.ORGANIZER, UserRole.ADMIN
 
 
@@ -13,41 +14,44 @@ def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def hit_organizer_area(client: TestClient, token: str):
+    return client.get(ORGANIZER_AREA, headers=bearer(token))
+
+
+def hit_admin_area(client: TestClient, token: str):
+    return client.post(f"{API}/admin/categories", json={"name": "Probe"}, headers=bearer(token))
+
+
 @pytest.mark.parametrize(
-    ("path", "role", "expected"),
+    ("hit", "role", "expected"),
     [
-        (f"{DEMO}/customer", CUSTOMER, 200),
-        (f"{DEMO}/customer", ORGANIZER, 403),
-        (f"{DEMO}/customer", ADMIN, 403),
-        (f"{DEMO}/organizer", CUSTOMER, 403),
-        (f"{DEMO}/organizer", ORGANIZER, 200),
-        (f"{DEMO}/organizer", ADMIN, 200),
-        (f"{DEMO}/admin", CUSTOMER, 403),
-        (f"{DEMO}/admin", ORGANIZER, 403),
-        (f"{DEMO}/admin", ADMIN, 200),
+        (hit_organizer_area, CUSTOMER, 403),
+        (hit_organizer_area, ORGANIZER, 200),
+        (hit_organizer_area, ADMIN, 403),
+        (hit_admin_area, CUSTOMER, 403),
+        (hit_admin_area, ORGANIZER, 403),
+        (hit_admin_area, ADMIN, 201),
     ],
 )
-def test_role_matrix_with_real_logins(client: TestClient, token_for, path, role, expected) -> None:
-    token = token_for(role)
-
-    assert client.get(path, headers=bearer(token)).status_code == expected
+def test_role_matrix_with_real_logins(client: TestClient, token_for, hit, role, expected) -> None:
+    assert hit(client, token_for(role)).status_code == expected
 
 
 def test_forged_admin_claim_is_ignored(client: TestClient, make_user) -> None:
     customer = make_user("cust@example.com")
     forged = create_access_token(customer.id, "admin")  # validly signed, but the DB says customer
 
-    assert client.get(f"{DEMO}/admin", headers=bearer(forged)).status_code == 403
+    assert hit_admin_area(client, forged).status_code == 403
 
 
 def test_promotion_applies_to_an_existing_token(client: TestClient, make_user, login, update_user) -> None:
     user = make_user("cust@example.com")
     token = login("cust@example.com").json()["access_token"]
-    assert client.get(f"{DEMO}/organizer", headers=bearer(token)).status_code == 403
+    assert hit_organizer_area(client, token).status_code == 403
 
     update_user(user.id, role=ORGANIZER)
 
-    assert client.get(f"{DEMO}/organizer", headers=bearer(token)).status_code == 200
+    assert hit_organizer_area(client, token).status_code == 200
 
 
 def test_deactivated_admin_loses_access(client: TestClient, make_user, login, update_user) -> None:
@@ -55,7 +59,7 @@ def test_deactivated_admin_loses_access(client: TestClient, make_user, login, up
     token = login("boss@example.com").json()["access_token"]
     update_user(admin.id, is_active=False)
 
-    response = client.get(f"{DEMO}/admin", headers=bearer(token))
+    response = hit_admin_area(client, token)
 
     assert response.status_code == 403
     assert response.json() == {"detail": "Account is disabled"}
@@ -87,7 +91,7 @@ def test_non_admins_cannot_change_roles(client: TestClient, token_for, make_user
     target_token = client.post(
         "/api/v1/auth/login", data={"username": "target@example.com", "password": "Sup3rSecret9"}
     ).json()["access_token"]
-    assert client.get(f"{DEMO}/organizer", headers=bearer(target_token)).status_code == 403
+    assert client.get(ORGANIZER_AREA, headers=bearer(target_token)).status_code == 403
 
 
 def test_a_customer_cannot_promote_themselves(client: TestClient, make_user, login) -> None:
@@ -97,7 +101,7 @@ def test_a_customer_cannot_promote_themselves(client: TestClient, make_user, log
     response = client.patch(f"{USERS}/{me.id}/role", json={"role": "organizer"}, headers=bearer(token))
 
     assert response.status_code == 403
-    assert client.get(f"{DEMO}/organizer", headers=bearer(token)).status_code == 403
+    assert client.get(ORGANIZER_AREA, headers=bearer(token)).status_code == 403
 
 
 def test_admin_role_cannot_be_granted_through_the_api(client: TestClient, token_for, make_user) -> None:

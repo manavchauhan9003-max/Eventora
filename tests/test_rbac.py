@@ -32,18 +32,40 @@ def fake_user(role: str) -> User:
         ("/api/v1/rbac-demo/admin", ADMIN, 200),
     ],
 )
-def test_role_matrix(client: TestClient, path: str, role: str, expected: int) -> None:
+def organizer_area(client: TestClient):
+    return client.get("/api/v1/events/my-events")
+
+
+def admin_area(client: TestClient):
+    return client.post("/api/v1/admin/categories", json={"name": "Probe"})
+
+
+# The customer-only guard returns when bookings exist (Phase 5).
+@pytest.mark.parametrize(
+    ("area", "role", "expected"),
+    [
+        (organizer_area, CUSTOMER, 403),
+        (organizer_area, ORGANIZER, 200),
+        (organizer_area, ADMIN, 403),  # exact match: admins are not organizers
+        (admin_area, CUSTOMER, 403),
+        (admin_area, ORGANIZER, 403),
+        (admin_area, ADMIN, 201),
+    ],
+)
+def test_role_matrix(client: TestClient, area, role: str, expected: int) -> None:
     app.dependency_overrides[get_current_user] = lambda: fake_user(role)
 
-    assert client.get(path).status_code == expected
+    assert area(client).status_code == expected
 
 
 @pytest.mark.parametrize(
     ("method", "path"),
     [
-        ("GET", "/api/v1/rbac-demo/customer"),
-        ("GET", "/api/v1/rbac-demo/organizer"),
-        ("GET", "/api/v1/rbac-demo/admin"),
+        ("GET", "/api/v1/events/my-events"),
+        ("POST", "/api/v1/events"),
+        ("PATCH", "/api/v1/events/1"),
+        ("DELETE", "/api/v1/events/1"),
+        ("POST", "/api/v1/admin/categories"),
         ("PATCH", "/api/v1/admin/users/1/role"),
     ],
 )
