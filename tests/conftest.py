@@ -47,7 +47,7 @@ def clean_db(migrated_database: None) -> None:
     """Empty every table before each test (and restart ID counters)."""
     with engine.begin() as connection:
         connection.execute(
-            text("TRUNCATE users, refresh_sessions RESTART IDENTITY CASCADE")
+            text("TRUNCATE users, refresh_sessions, categories RESTART IDENTITY CASCADE")
         )
 
 
