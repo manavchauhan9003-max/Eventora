@@ -5,6 +5,13 @@ TEST_DB_NAME = "eventora_test_db"
 os.environ["POSTGRES_DB"] = TEST_DB_NAME
 os.environ["ENVIRONMENT"] = "testing"
 
+import itertools  # noqa: E402
+from datetime import UTC, datetime, timedelta  # noqa: E402
+
+from app.models.category import Category  # noqa: E402
+from app.models.event import Event, EventStatus  # noqa: E402
+from app.utils.slug import slugify  # noqa: E402
+
 from collections.abc import Callable, Generator  # noqa: E402
 
 import pytest  # noqa: E402
@@ -47,7 +54,7 @@ def clean_db(migrated_database: None) -> None:
     """Empty every table before each test (and restart ID counters)."""
     with engine.begin() as connection:
         connection.execute(
-            text("TRUNCATE users, refresh_sessions, categories RESTART IDENTITY CASCADE")
+            text("TRUNCATE users, refresh_sessions, categories, events RESTART IDENTITY CASCADE")
         )
 
 
@@ -121,3 +128,69 @@ def token_for(make_user: Callable[..., User], login: Callable[..., Response]) ->
         return login(email).json()["access_token"]
 
     return _token_for
+
+
+@pytest.fixture
+def make_category(clean_db: None) -> Callable[..., Category]:
+    counter = itertools.count(1)
+
+    def _make(name: str | None = None) -> Category:
+        name = name or f"Category {next(counter)}"
+        with SessionLocal() as db:
+            category = Category(name=name, slug=slugify(name))
+            db.add(category)
+            db.commit()
+            return category
+
+    return _make
+
+
+@pytest.fixture
+def make_event(
+    clean_db: None, make_user: Callable[..., User], make_category: Callable[..., Category]
+) -> Callable[..., Event]:
+    """Insert an event directly with ANY status (the API can't create published ones)."""
+    counter = itertools.count(1)
+
+    def _make(
+        organizer: User | None = None,
+        category: Category | None = None,
+        status: EventStatus | str = EventStatus.DRAFT,
+        **overrides: object,
+    ) -> Event:
+        n = next(counter)
+        organizer = organizer or make_user(f"organizer{n}@example.com", role=UserRole.ORGANIZER)
+        category = category or make_category()
+        status = EventStatus(status)
+        start = overrides.pop("start_datetime", datetime.now(UTC) + timedelta(days=30))
+        end = overrides.pop("end_datetime", start + timedelta(hours=3))
+
+        values: dict[str, object] = {
+            "organizer_id": organizer.id,
+            "category_id": category.id,
+            "title": f"Event {n}",
+            "slug": f"event-{n}",
+            "description": "A test event",
+            "venue_name": "Test Hall",
+            "address": "1 Test Street",
+            "city": "Rajkot",
+            "state": "Gujarat",
+            "country": "India",
+            "start_datetime": start,
+            "end_datetime": end,
+            "status": status,
+        }
+        # Satisfy the database rules for statuses that require extra fields.
+        if status == EventStatus.PUBLISHED:
+            values["published_at"] = datetime.now(UTC)
+        if status == EventStatus.REJECTED:
+            values["rejection_reason"] = "Incomplete details"
+        values.update(overrides)
+
+        with SessionLocal() as db:
+            event = Event(**values)
+            db.add(event)
+            db.commit()
+            return event
+
+    return _make
