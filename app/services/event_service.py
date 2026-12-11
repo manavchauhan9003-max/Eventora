@@ -7,8 +7,16 @@ from app.models.event import Event, EventStatus
 from app.models.user import User, UserRole
 from app.repositories import category_repository, event_repository
 from app.schemas.event import EventCreate, EventUpdate
-from app.services.event_status import DELETABLE_STATUSES, EDITABLE_STATUSES
 from app.utils.slug import slugify
+
+from datetime import UTC, datetime
+
+from app.services.event_status import (
+    DELETABLE_STATUSES,
+    EDITABLE_STATUSES,
+    Actor,
+    ensure_transition,
+)
 
 _SLUG_ATTEMPTS = 3
 
@@ -32,6 +40,8 @@ class EventNotDeletableError(Exception):
 class EventValidationError(Exception):
     """A rule that needs stored data failed (e.g. merged dates are inconsistent)."""
 
+class EventStartInPastError(Exception):
+    """The event's start time has already passed."""
 
 def _new_slug(title: str) -> str:
     base = slugify(title)[:200].strip("-") or "event"
@@ -42,9 +52,9 @@ def _violated_constraint(exc: IntegrityError) -> str | None:
     return getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
 
 
-def _get_owned(db: Session, organizer: User, event_id: int) -> Event:
+def _get_owned(db: Session, organizer: User, event_id: int, *, for_update: bool = False) -> Event:
     """Object-level authorization: the caller must own this event."""
-    event = event_repository.get_by_id(db, event_id)
+    event = event_repository.get_by_id(db, event_id, for_update=for_update)
     if event is None or event.organizer_id != organizer.id:
         raise EventNotFoundError
     return event
@@ -129,3 +139,93 @@ def delete_event(db: Session, organizer: User, event_id: int) -> None:
         raise EventNotDeletableError
     event_repository.delete(db, event)
     db.commit()
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def submit_event(db: Session, organizer: User, event_id: int) -> Event:
+    event = _get_owned(db, organizer, event_id, for_update=True)
+    ensure_transition(event.status, EventStatus.PENDING_APPROVAL, Actor.OWNER)
+
+    now = _now()
+    if event.start_datetime <= now:
+        raise EventStartInPastError
+
+    event.status = EventStatus.PENDING_APPROVAL
+    event.submitted_at = now
+    # A fresh review cycle: forget the previous outcome.
+    event.rejection_reason = None
+    event.reviewed_by_id = None
+    event.reviewed_at = None
+    db.commit()
+    return event
+
+
+def cancel_event(db: Session, user: User, event_id: int) -> Event:
+    """Owner (by ownership) or admin (any event) may cancel."""
+    if user.role == UserRole.ADMIN:
+        event = event_repository.get_by_id(db, event_id, for_update=True)
+        if event is None:
+            raise EventNotFoundError
+        actor = Actor.ADMIN
+    else:
+        event = _get_owned(db, user, event_id, for_update=True)
+        actor = Actor.OWNER
+
+    ensure_transition(event.status, EventStatus.CANCELLED, actor)
+    event.status = EventStatus.CANCELLED
+    # Phase 6 will hook refunds and notifications in here.
+    db.commit()
+    return event
+
+
+def approve_event(db: Session, admin: User, event_id: int) -> Event:
+    event = event_repository.get_by_id(db, event_id, for_update=True)
+    if event is None:
+        raise EventNotFoundError
+    ensure_transition(event.status, EventStatus.PUBLISHED, Actor.ADMIN)
+
+    now = _now()
+    if event.start_datetime <= now:
+        raise EventStartInPastError  # the admin should reject it instead
+
+    event.status = EventStatus.PUBLISHED
+    event.published_at = now
+    event.reviewed_by_id = admin.id
+    event.reviewed_at = now
+    event.rejection_reason = None
+    db.commit()
+    return event
+
+
+def reject_event(db: Session, admin: User, event_id: int, reason: str) -> Event:
+    event = event_repository.get_by_id(db, event_id, for_update=True)
+    if event is None:
+        raise EventNotFoundError
+    ensure_transition(event.status, EventStatus.REJECTED, Actor.ADMIN)
+
+    event.status = EventStatus.REJECTED
+    event.rejection_reason = reason
+    event.reviewed_by_id = admin.id
+    event.reviewed_at = _now()
+    db.commit()
+    return event
+
+
+def list_for_admin(
+    db: Session, status: EventStatus | None, page: int, page_size: int
+) -> tuple[list[Event], int]:
+    return event_repository.list_for_admin(
+        db, status, offset=(page - 1) * page_size, limit=page_size
+    )
+
+
+def list_pending(db: Session, page: int, page_size: int) -> tuple[list[Event], int]:
+    return event_repository.list_for_admin(
+        db,
+        EventStatus.PENDING_APPROVAL,
+        offset=(page - 1) * page_size,
+        limit=page_size,
+        oldest_submission_first=True,
+    )

@@ -3,11 +3,12 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
 from app.database.session import DbSession
-from app.dependencies.auth import OptionalUser, OrganizerUser
+from app.dependencies.auth import OptionalUser, OrganizerOrAdminUser, OrganizerUser
 from app.models.event import EventStatus
 from app.schemas.common import Page
 from app.schemas.event import EventCreate, EventRead, EventUpdate
 from app.services import event_service
+from app.services.event_status import InvalidTransitionError
 
 router = APIRouter(prefix="/events", tags=["Events"])
 
@@ -93,3 +94,29 @@ def delete_event(event_id: int, organizer: OrganizerUser, db: DbSession) -> Resp
             detail="Only draft or rejected events can be deleted",
         )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{event_id}/submit", response_model=EventRead)
+def submit_event(event_id: int, organizer: OrganizerUser, db: DbSession):
+    """Send your draft (or rejected) event to the admins for approval."""
+    try:
+        event = event_service.submit_event(db, organizer, event_id)
+    except event_service.EventNotFoundError:
+        raise _not_found()
+    except InvalidTransitionError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except event_service.EventStartInPastError:
+        raise HTTPException(status_code=422, detail="Event start must be in the future")
+    return EventRead.model_validate(event)
+
+
+@router.post("/{event_id}/cancel", response_model=EventRead)
+def cancel_event(event_id: int, user: OrganizerOrAdminUser, db: DbSession):
+    """Cancel an event: the owning organizer, or any admin."""
+    try:
+        event = event_service.cancel_event(db, user, event_id)
+    except event_service.EventNotFoundError:
+        raise _not_found()
+    except InvalidTransitionError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    return EventRead.model_validate(event)

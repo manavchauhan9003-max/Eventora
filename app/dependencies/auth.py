@@ -76,6 +76,10 @@ AdminUser = Annotated[User, Depends(require_role(UserRole.ADMIN))]
 
 OrganizerUser = Annotated[User, Depends(require_role(UserRole.ORGANIZER))]
 
+OrganizerOrAdminUser = Annotated[
+    User, Depends(require_role(UserRole.ORGANIZER, UserRole.ADMIN))
+]
+
 # Same login URL, but a missing header yields None instead of a 401.
 oauth2_scheme_optional = OAuth2PasswordBearer(
     tokenUrl="api/v1/auth/login", auto_error=False

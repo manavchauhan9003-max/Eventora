@@ -27,6 +27,8 @@ from app.database.session import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.user import User, UserRole  # noqa: E402
 
+from dataclasses import dataclass  # noqa: E402
+
 PASSWORD = "Sup3rSecret9"
 _PASSWORD_HASH = hash_password(PASSWORD)  # hashed once: Argon2 is deliberately slow
 
@@ -194,3 +196,38 @@ def make_event(
             return event
 
     return _make
+
+@dataclass
+class Account:
+    user: User
+    headers: dict[str, str]
+
+
+@pytest.fixture
+def make_account(make_user: Callable[..., User], login: Callable[..., Response]) -> Callable[..., Account]:
+    def _make(email: str, role: UserRole = UserRole.ORGANIZER) -> Account:
+        user = make_user(email, role=role)
+        token = login(email).json()["access_token"]
+        return Account(user, {"Authorization": f"Bearer {token}"})
+
+    return _make
+
+
+@pytest.fixture
+def org(make_account) -> Account:
+    return make_account("org@example.com", UserRole.ORGANIZER)
+
+
+@pytest.fixture
+def other_org(make_account) -> Account:
+    return make_account("other@example.com", UserRole.ORGANIZER)
+
+
+@pytest.fixture
+def admin(make_account) -> Account:
+    return make_account("boss@example.com", UserRole.ADMIN)
+
+
+@pytest.fixture
+def customer(make_account) -> Account:
+    return make_account("cust@example.com", UserRole.CUSTOMER)

@@ -2,7 +2,7 @@ from fastapi import FastAPI
 
 from app.core.config import get_settings
 from app.core.error_handlers import register_error_handlers
-from app.routers import admin, auth, system,categories,events
+from app.routers import admin, admin_events, auth, categories, events, system
 
 settings = get_settings()
 
@@ -20,3 +20,4 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(categories.router, prefix="/api/v1")
 app.include_router(events.router, prefix="/api/v1")
+app.include_router(admin_events.router, prefix="/api/v1")

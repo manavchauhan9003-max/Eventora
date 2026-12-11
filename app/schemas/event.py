@@ -110,3 +110,17 @@ class EventRead(BaseModel):
     published_at: AwareDatetime | None
     created_at: AwareDatetime
     updated_at: AwareDatetime
+
+
+class RejectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Stripped first, so a reason of only spaces fails min_length.
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=1000)]
+
+
+class AdminEventRead(EventRead):
+    """Adds review audit fields. Never returned by public or organizer routes."""
+
+    reviewed_by_id: int | None
+    reviewed_at: AwareDatetime | None
