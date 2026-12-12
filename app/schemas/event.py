@@ -87,11 +87,12 @@ class EventUpdate(BaseModel):
         return self
 
 
-class EventRead(BaseModel):
+class PublicEventRead(BaseModel):
+    """What any visitor may see. No organizer ID, no review data."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    organizer_id: int
     category: CategoryRead
     title: str
     slug: str
@@ -105,12 +106,17 @@ class EventRead(BaseModel):
     end_datetime: AwareDatetime
     banner_image_url: str | None
     status: EventStatus
-    rejection_reason: str | None
-    submitted_at: AwareDatetime | None
     published_at: AwareDatetime | None
     created_at: AwareDatetime
     updated_at: AwareDatetime
 
+
+class EventRead(PublicEventRead):
+    """Owner and admin view: adds ownership and review fields."""
+
+    organizer_id: int
+    rejection_reason: str | None
+    submitted_at: AwareDatetime | None
 
 class RejectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")

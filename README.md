@@ -323,3 +323,29 @@ pytest
 
 `tests/conftest.py` points the app at `eventora_test_db`, applies the Alembic migrations once per run,
 and truncates all tables before every test. It refuses to run against any other database or a non-local host.
+
+
+## Events (Phase 3)
+
+Lifecycle: `draft → pending_approval → published`, with `rejected` (edit and resubmit),
+`cancelled` and `completed`. All status changes go through `app/services/event_status.py`.
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/api/v1/categories` | public | filter dropdown |
+| POST/PATCH | `/api/v1/admin/categories[/{id}]` | admin | create, rename |
+| GET | `/api/v1/events` | public | published, upcoming. `q`, `category_id`, `city`, `date_from`, `date_to`, `sort_by`, `order`, `page`, `page_size` |
+| GET | `/api/v1/events/{id}` | public / owner / admin | non-visible events return 404 |
+| POST | `/api/v1/events` | organizer | creates a draft |
+| GET | `/api/v1/events/my-events` | organizer | own events, `status` filter |
+| PATCH/DELETE | `/api/v1/events/{id}` | owner | draft or rejected only |
+| POST | `/api/v1/events/{id}/submit` | owner | draft/rejected to pending |
+| POST | `/api/v1/events/{id}/cancel` | owner or admin | |
+| GET | `/api/v1/admin/events[/pending]` | admin | pending is oldest first |
+| POST | `/api/v1/admin/events/{id}/approve` / `reject` | admin | reject needs `reason` |
+
+Rules: non-owners get 404 (not 403); invalid transitions get 409; datetimes must carry a timezone;
+page size max 100. Route order matters: `/my-events` is declared before `/{event_id}`.
+Known gaps: `completed` is derived at read time until Phase 7; title search is a sequential
+`ILIKE` (add a `pg_trgm` index if the table grows).
+
