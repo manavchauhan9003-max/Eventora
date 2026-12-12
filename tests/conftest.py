@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta  # noqa: E402
 
 from app.models.category import Category  # noqa: E402
 from app.models.event import Event, EventStatus  # noqa: E402
+from app.models.booking import Booking, BookingItem, BookingStatus  # noqa: E402
 from app.utils.slug import slugify  # noqa: E402
 
 from collections.abc import Callable, Generator  # noqa: E402
@@ -59,7 +60,7 @@ def clean_db(migrated_database: None) -> None:
     """Empty every table before each test (and restart ID counters)."""
     with engine.begin() as connection:
         connection.execute(
-            text("TRUNCATE users, refresh_sessions, categories, events, ticket_types RESTART IDENTITY CASCADE")
+            text("TRUNCATE users, refresh_sessions, categories, events, ticket_types, bookings, booking_items RESTART IDENTITY CASCADE")
         )
 
 
@@ -255,5 +256,60 @@ def make_ticket_type(clean_db: None, make_event: Callable[..., Event]) -> Callab
             db.add(ticket_type)
             db.commit()
             return ticket_type
+
+    return _make
+
+@pytest.fixture
+def make_booking(
+    clean_db: None, make_user: Callable[..., User], make_ticket_type: Callable[..., TicketType]
+) -> Callable[..., Booking]:
+    """Insert a booking directly. NOTE: this does NOT touch ticket-type inventory counters.
+    Tests that need consistent inventory must set counters on make_ticket_type themselves."""
+    counter = itertools.count(1)
+
+    def _make(
+        customer: User | None = None,
+        items: list[tuple[TicketType, int]] | None = None,
+        status: BookingStatus | str = BookingStatus.PENDING,
+        **overrides: object,
+    ) -> Booking:
+        n = next(counter)
+        customer = customer or make_user(f"buyer{n}@example.com", role=UserRole.CUSTOMER)
+        items = items or [(make_ticket_type(), 1)]
+        status = BookingStatus(status)
+        now = datetime.now(UTC)
+
+        values: dict[str, object] = {
+            "reference": f"EVT-TEST{n:04d}",
+            "customer_id": customer.id,
+            "event_id": items[0][0].event_id,
+            "status": status,
+            "total_paise": sum(tt.price_paise * qty for tt, qty in items),
+            "expires_at": now + timedelta(minutes=15),
+        }
+        if status == BookingStatus.CONFIRMED:
+            values["confirmed_at"] = now
+        if status == BookingStatus.CANCELLED:
+            values["cancelled_at"] = now
+        if status == BookingStatus.EXPIRED:
+            values["expired_at"] = now
+        values.update(overrides)
+
+        with SessionLocal() as db:
+            booking = Booking(
+                **values,
+                items=[
+                    BookingItem(
+                        ticket_type_id=tt.id,
+                        quantity=qty,
+                        unit_price_paise=tt.price_paise,
+                        line_total_paise=tt.price_paise * qty,
+                    )
+                    for tt, qty in items
+                ],
+            )
+            db.add(booking)
+            db.commit()
+            return booking
 
     return _make
