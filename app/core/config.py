@@ -41,6 +41,18 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = Field(default=15, ge=1, le=1440)
     refresh_token_expire_days: int = Field(default=7, ge=1, le=90)
 
+    # Booking engine
+    booking_hold_minutes: int = Field(default=15, ge=1, le=120)
+    booking_max_items: int = Field(default=5, ge=1, le=20)
+    booking_max_quantity_per_item: int = Field(default=10, ge=1, le=100)
+
+    # Redis (optional helper: PostgreSQL stays the source of truth)
+    redis_enabled: bool = False
+    redis_host: str = "localhost"
+    redis_port: int = Field(default=6379, ge=1, le=65535)
+    redis_db: int = Field(default=0, ge=0, le=15)
+    redis_password: SecretStr | None = None
+
     @field_validator("secret_key")
     @classmethod
     def _secret_key_long_enough(cls, value: SecretStr) -> SecretStr:

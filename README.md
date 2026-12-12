@@ -349,3 +349,9 @@ page size max 100. Route order matters: `/my-events` is declared before `/{event
 Known gaps: `completed` is derived at read time until Phase 7; title search is a sequential
 `ILIKE` (add a `pg_trgm` index if the table grows).
 
+| `BOOKING_HOLD_MINUTES` | How long a pending booking holds tickets (1–120) | `15` |
+| `BOOKING_MAX_ITEMS` | Max ticket types per booking | `5` |
+| `BOOKING_MAX_QUANTITY_PER_ITEM` | Max quantity of one ticket type per booking | `10` |
+| `REDIS_ENABLED` | Use Redis helpers (idempotency, hold markers). The app works without it | `false` |
+| `REDIS_HOST` / `REDIS_PORT` / `REDIS_DB` | Redis location (tests use DB 15) | `localhost` / `6379` / `0` |
+| `REDIS_PASSWORD` | Optional Redis password | none |

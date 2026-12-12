@@ -4,7 +4,11 @@ from pydantic import ValidationError
 from app.core.config import Settings
 
 REQUIRED_ENV_VARS = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "SECRET_KEY")
-OPTIONAL_ENV_VARS = ("ACCESS_TOKEN_EXPIRE_MINUTES", "JWT_ISSUER", "JWT_ALGORITHM", "ENVIRONMENT")
+OPTIONAL_ENV_VARS = (
+    "ACCESS_TOKEN_EXPIRE_MINUTES", "JWT_ISSUER", "JWT_ALGORITHM", "ENVIRONMENT",
+    "BOOKING_HOLD_MINUTES", "BOOKING_MAX_ITEMS", "BOOKING_MAX_QUANTITY_PER_ITEM",
+    "REDIS_ENABLED", "REDIS_HOST", "REDIS_PORT", "REDIS_DB", "REDIS_PASSWORD",
+)
 VALID_SECRET = "k" * 40
 
 
@@ -87,3 +91,36 @@ def test_secret_key_is_masked_in_repr() -> None:
 def test_access_token_lifetime_out_of_range_is_rejected(minutes: int) -> None:
     with pytest.raises(ValidationError):
         make_settings(access_token_expire_minutes=minutes)
+
+
+def test_booking_and_redis_defaults() -> None:
+    settings = make_settings()
+
+    assert settings.booking_hold_minutes == 15
+    assert settings.booking_max_items == 5
+    assert settings.booking_max_quantity_per_item == 10
+    assert settings.redis_enabled is False
+    assert settings.redis_db == 0
+    assert settings.redis_password is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("booking_hold_minutes", 0),
+        ("booking_hold_minutes", 121),
+        ("booking_max_items", 0),
+        ("booking_max_quantity_per_item", 0),
+        ("redis_port", 0),
+        ("redis_db", 16),
+    ],
+)
+def test_booking_and_redis_bounds_are_enforced(field: str, value: int) -> None:
+    with pytest.raises(ValidationError):
+        make_settings(**{field: value})
+
+
+def test_redis_password_is_masked() -> None:
+    settings = make_settings(redis_password="redis-secret-marker")
+
+    assert "redis-secret-marker" not in repr(settings)

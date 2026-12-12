@@ -37,6 +37,7 @@ pytest==9.2.0
 python-dotenv==1.2.4
 python-multipart==0.0.34
 PyYAML==6.0.4
+redis==8.2.0
 SQLAlchemy==2.1.9
 starlette==1.10.0
 truststore==0.10.5
