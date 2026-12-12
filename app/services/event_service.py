@@ -229,3 +229,34 @@ def list_pending(db: Session, page: int, page_size: int) -> tuple[list[Event], i
         limit=page_size,
         oldest_submission_first=True,
     )
+
+def list_public_events(
+    db: Session,
+    *,
+    q: str | None,
+    category_id: int | None,
+    city: str | None,
+    date_from: datetime | None,
+    date_to: datetime | None,
+    sort_by: str,
+    order: str,
+    page: int,
+    page_size: int,
+) -> tuple[list[Event], int]:
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise EventValidationError("date_from must not be after date_to")
+
+    return event_repository.list_public(
+        db,
+        now=_now(),
+        q=(q or "").strip() or None,  # whitespace-only counts as "no search"
+        category_id=category_id,
+        city=(city or "").strip() or None,
+        date_from=date_from,
+        date_to=date_to,
+        sort_by=sort_by,
+        descending=(order == "desc"),
+        offset=(page - 1) * page_size,
+        limit=page_size,
+    )
+

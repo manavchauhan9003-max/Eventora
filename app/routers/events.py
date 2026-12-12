@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
@@ -9,6 +9,8 @@ from app.schemas.common import Page
 from app.schemas.event import EventCreate, EventRead, EventUpdate
 from app.services import event_service
 from app.services.event_status import InvalidTransitionError
+from pydantic import AwareDatetime
+
 
 router = APIRouter(prefix="/events", tags=["Events"])
 
@@ -32,6 +34,33 @@ def create_event(payload: EventCreate, organizer: OrganizerUser, db: DbSession):
         raise _bad_category()
     return EventRead.model_validate(event)
 
+@router.get("", response_model=Page[EventRead])
+def list_events(
+    db: DbSession,
+    q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+    category_id: Annotated[int | None, Query(gt=0)] = None,
+    city: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+    date_from: Annotated[AwareDatetime | None, Query()] = None,
+    date_to: Annotated[AwareDatetime | None, Query()] = None,
+    sort_by: Literal["start_datetime", "created_at"] = "start_datetime",
+    order: Literal["asc", "desc"] = "asc",
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+):
+    """Public catalogue: published, upcoming events. No login needed."""
+    try:
+        events, total = event_service.list_public_events(
+            db, q=q, category_id=category_id, city=city, date_from=date_from,
+            date_to=date_to, sort_by=sort_by, order=order, page=page, page_size=page_size,
+        )
+    except event_service.EventValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return Page[EventRead](
+        items=[EventRead.model_validate(e) for e in events],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
 
 # IMPORTANT: static path declared BEFORE "/{event_id}", or "my-events" is read as an ID.
 @router.get("/my-events", response_model=Page[EventRead])

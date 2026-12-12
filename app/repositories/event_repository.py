@@ -72,3 +72,54 @@ def list_for_admin(
         .limit(limit)
     )
     return list(items), total
+
+from datetime import datetime  # put with the other imports at the top
+
+_SORT_COLUMNS = {
+    "start_datetime": Event.start_datetime,
+    "created_at": Event.created_at,
+}
+
+
+def list_public(
+    db: Session,
+    *,
+    now: datetime,
+    q: str | None,
+    category_id: int | None,
+    city: str | None,
+    date_from: datetime | None,
+    date_to: datetime | None,
+    sort_by: str,
+    descending: bool,
+    offset: int,
+    limit: int,
+) -> tuple[list[Event], int]:
+    conditions = [Event.status == EventStatus.PUBLISHED, Event.end_datetime > now]
+    if q:
+        conditions.append(Event.title.icontains(q, autoescape=True))
+    if category_id is not None:
+        conditions.append(Event.category_id == category_id)
+    if city:
+        conditions.append(func.lower(Event.city) == city.lower())
+    if date_from is not None:
+        conditions.append(Event.start_datetime >= date_from)
+    if date_to is not None:
+        conditions.append(Event.start_datetime <= date_to)
+
+    sort_column = _SORT_COLUMNS[sort_by]  # KeyError impossible: the router validates sort_by
+    if descending:
+        order = (sort_column.desc(), Event.id.desc())
+    else:
+        order = (sort_column.asc(), Event.id.asc())
+
+    total = db.scalar(select(func.count()).select_from(Event).where(*conditions)) or 0
+    items = db.scalars(
+        select(Event)
+        .where(*conditions)
+        .options(joinedload(Event.category))
+        .order_by(*order)
+        .offset(offset)
+        .limit(limit)
+    )
+    return list(items), total
