@@ -21,7 +21,7 @@ def _not_found() -> HTTPException:
 
 def _bad_category() -> HTTPException:
     return HTTPException(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Category does not exist"
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Category does not exist"
     )
 
 
@@ -107,7 +107,7 @@ def update_event(event_id: int, payload: EventUpdate, organizer: OrganizerUser, 
     except event_service.CategoryDoesNotExistError:
         raise _bad_category()
     except event_service.EventValidationError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
     return EventRead.model_validate(event)
 
 

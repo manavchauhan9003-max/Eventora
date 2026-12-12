@@ -20,6 +20,7 @@ PUBLIC = {
     ("GET", "/api/v1/categories"),
     ("GET", "/api/v1/events"),
     ("GET", "/api/v1/events/{event_id}"),
+    ("GET", "/api/v1/events/{event_id}/ticket-types"),
 }
 
 

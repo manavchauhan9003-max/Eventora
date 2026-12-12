@@ -30,6 +30,8 @@ from app.models.user import User, UserRole  # noqa: E402
 
 from dataclasses import dataclass  # noqa: E402
 
+from app.models.ticket_type import TicketType  # noqa: E402
+
 PASSWORD = "Sup3rSecret9"
 _PASSWORD_HASH = hash_password(PASSWORD)  # hashed once: Argon2 is deliberately slow
 
@@ -57,7 +59,7 @@ def clean_db(migrated_database: None) -> None:
     """Empty every table before each test (and restart ID counters)."""
     with engine.begin() as connection:
         connection.execute(
-            text("TRUNCATE users, refresh_sessions, categories, events RESTART IDENTITY CASCADE")
+            text("TRUNCATE users, refresh_sessions, categories, events, ticket_types RESTART IDENTITY CASCADE")
         )
 
 
@@ -232,3 +234,26 @@ def admin(make_account) -> Account:
 @pytest.fixture
 def customer(make_account) -> Account:
     return make_account("cust@example.com", UserRole.CUSTOMER)
+
+@pytest.fixture
+def make_ticket_type(clean_db: None, make_event: Callable[..., Event]) -> Callable[..., TicketType]:
+    """Insert a ticket type directly, with any counters (the API can't set them)."""
+    counter = itertools.count(1)
+
+    def _make(event: Event | None = None, **overrides: object) -> TicketType:
+        n = next(counter)
+        event = event or make_event(status=EventStatus.PUBLISHED)
+        values: dict[str, object] = {
+            "event_id": event.id,
+            "name": f"Ticket {n}",
+            "price_paise": 50_000,
+            "quantity_total": 100,
+        }
+        values.update(overrides)
+        with SessionLocal() as db:
+            ticket_type = TicketType(**values)
+            db.add(ticket_type)
+            db.commit()
+            return ticket_type
+
+    return _make

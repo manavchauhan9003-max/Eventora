@@ -355,3 +355,8 @@ Known gaps: `completed` is derived at read time until Phase 7; title search is a
 | `REDIS_ENABLED` | Use Redis helpers (idempotency, hold markers). The app works without it | `false` |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_DB` | Redis location (tests use DB 15) | `localhost` / `6379` / `0` |
 | `REDIS_PASSWORD` | Optional Redis password | none |
+
+| POST | `/api/v1/events/{id}/ticket-types` | owner organizer | published, not-ended events only |
+| GET | `/api/v1/events/{id}/ticket-types` | public | active types, `quantity_available`, `on_sale` |
+| GET | `/api/v1/events/{id}/ticket-types/manage` | owner organizer | all types with inventory counters |
+| PATCH | `/api/v1/ticket-types/{id}` | owner organizer | cannot lower total below reserved + sold |
