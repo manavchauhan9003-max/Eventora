@@ -1,37 +1,70 @@
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Header, HTTPException, Query, Response, status
 
 from app.database.session import DbSession
 from app.dependencies.auth import CustomerUser
 from app.schemas.booking import BookingCreate, BookingRead
 from app.schemas.common import Page
-from app.services import booking_service
-
+from app.services import booking_service, idempotency
 from app.services.booking_status import InvalidBookingTransitionError
 
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
 
 
+IdempotencyKey = Annotated[
+    str | None,
+    Header(
+        min_length=8,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9_-]+$",
+        description="Unique per booking attempt. Retrying with the same key returns the same booking.",
+    ),
+]
+
+
 @router.post("", response_model=BookingRead, status_code=status.HTTP_201_CREATED)
-def create_booking(payload: BookingCreate, customer: CustomerUser, db: DbSession):
+def create_booking(
+    payload: BookingCreate,
+    customer: CustomerUser,
+    db: DbSession,
+    response: Response,
+    idempotency_key: IdempotencyKey = None,
+):
     """Hold tickets for a published event. The server computes prices and the total."""
     try:
-        booking = booking_service.create_booking(db, customer, payload)
+        booking, replayed = booking_service.create_booking_idempotent(
+            db, customer, payload, idempotency_key
+        )
+    except idempotency.IdempotencyConflictError:
+        raise HTTPException(
+            status_code=422,
+            detail="This Idempotency-Key was already used with a different request",
+        )
+    except idempotency.RequestInProgressError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A request with this Idempotency-Key is still being processed",
+        )
     except (
         booking_service.TicketTypeDoesNotExistError,
         booking_service.BookingValidationError,
     ) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    except booking_service.EventNotBookableError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
-    except booking_service.TicketsNotOnSaleError as exc:
+    except (
+        booking_service.EventNotBookableError,
+        booking_service.TicketsNotOnSaleError,
+    ) as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except booking_service.InsufficientInventoryError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"message": str(exc), "shortages": exc.shortages},
         )
+
+    if replayed:
+        response.status_code = status.HTTP_200_OK
+        response.headers["Idempotent-Replay"] = "true"
     return BookingRead.model_validate(booking)
 
 

@@ -21,6 +21,8 @@ from app.services.booking_status import (
     inventory_effect,
 )
 
+from app.services import idempotency
+
 _REFERENCE_ATTEMPTS = 3
 
 
@@ -296,3 +298,28 @@ def cancel_bookings_for_event(db: Session, event_id: int, now: datetime) -> int:
     for booking in bookings:
         _apply_transition(booking, BookingStatus.CANCELLED, BookingActor.SYSTEM, now, ticket_types)
     return len(bookings)
+
+def create_booking_idempotent(
+    db: Session, customer: User, data: BookingCreate, key: str | None
+) -> tuple[Booking, bool]:
+    """create_booking plus Redis-backed idempotency. Returns (booking, was_replayed).
+
+    No Redis call happens while row locks are held: the claim comes first, the result after commit."""
+    customer_id = customer.id  # read once: a rollback inside create_booking expires loaded objects
+    fp = idempotency.fingerprint([(i.ticket_type_id, i.quantity) for i in data.items])
+    claim = idempotency.claim(customer_id, key, fp)
+
+    if claim.replay_booking_id is not None:
+        booking = booking_repository.get_by_id(db, claim.replay_booking_id)
+        if booking is not None and booking.customer_id == customer_id:
+            return booking, True
+        # A pointer to a missing or foreign booking is never trusted: create normally.
+
+    try:
+        booking = create_booking(db, customer, data)
+    except Exception:
+        idempotency.release(claim)  # let the client retry with the same key
+        raise
+    idempotency.complete(claim, booking.id)
+    return booking, False
+

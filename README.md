@@ -366,3 +366,5 @@ Known gaps: `completed` is derived at read time until Phase 7; title search is a
 | GET | `/api/v1/bookings/{id}` | customer | own booking only (404 otherwise) |
 
 | POST | `/api/v1/bookings/{id}/cancel` | customer | own booking; releases reserved or sold tickets |
+
+| POST | `/api/v1/bookings` | customer | optional `Idempotency-Key` header (8-64 chars): a retry returns the same booking (200 + `Idempotent-Replay: true`) |

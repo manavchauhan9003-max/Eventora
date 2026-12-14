@@ -5,6 +5,7 @@ TEST_DB_NAME = "eventora_test_db"
 os.environ["POSTGRES_DB"] = TEST_DB_NAME
 os.environ["ENVIRONMENT"] = "testing"
 os.environ["REDIS_DB"] = "15"  # tests never touch the development Redis database
+os.environ["REDIS_ENABLED"] = "true"  # idempotency tests need it; they use Redis DB 15, never DB 0
 
 import itertools  # noqa: E402
 from datetime import UTC, datetime, timedelta  # noqa: E402
