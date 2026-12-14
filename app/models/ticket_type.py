@@ -62,15 +62,19 @@ class TicketType(Base):
     def quantity_available(self) -> int:
         return self.quantity_total - self.quantity_reserved - self.quantity_sold
 
-    def is_on_sale(self, now: datetime) -> bool:
-        """Ticket-type-level check (the event itself is checked separately)."""
-        if not self.is_active or self.quantity_available <= 0:
+    def is_sales_open(self, now: datetime) -> bool:
+        """Active and inside its sale window. Stock is checked separately."""
+        if not self.is_active:
             return False
         if self.sale_starts_at is not None and now < self.sale_starts_at:
             return False
         if self.sale_ends_at is not None and now >= self.sale_ends_at:
             return False
         return True
+
+    def is_on_sale(self, now: datetime) -> bool:
+        """Ticket-type-level check (the event itself is checked separately)."""
+        return self.is_sales_open(now) and self.quantity_available > 0
 
     def __repr__(self) -> str:
         return f"<TicketType id={self.id} event_id={self.event_id} name={self.name!r}>"

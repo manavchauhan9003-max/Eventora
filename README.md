@@ -360,3 +360,7 @@ Known gaps: `completed` is derived at read time until Phase 7; title search is a
 | GET | `/api/v1/events/{id}/ticket-types` | public | active types, `quantity_available`, `on_sale` |
 | GET | `/api/v1/events/{id}/ticket-types/manage` | owner organizer | all types with inventory counters |
 | PATCH | `/api/v1/ticket-types/{id}` | owner organizer | cannot lower total below reserved + sold |
+
+| POST | `/api/v1/bookings` | customer | holds tickets; server computes prices; 409 when sold out |
+| GET | `/api/v1/bookings` | customer | own bookings, newest first, paginated |
+| GET | `/api/v1/bookings/{id}` | customer | own booking only (404 otherwise) |

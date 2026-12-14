@@ -313,3 +313,7 @@ def make_booking(
             return booking
 
     return _make
+
+@pytest.fixture
+def other_customer(make_account) -> Account:
+    return make_account("cust2@example.com", UserRole.CUSTOMER)

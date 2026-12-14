@@ -123,3 +123,13 @@ def list_public(
         .limit(limit)
     )
     return list(items), total
+
+def get_for_share(db: Session, event_id: int) -> Event | None:
+    """Shared lock (FOR SHARE): bookings run in parallel, but event cancel/approve must wait."""
+    stmt = (
+        select(Event)
+        .where(Event.id == event_id)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
+    )
+    return db.scalar(stmt)

@@ -117,4 +117,9 @@ class BookingItem(Base):
 
     def __repr__(self) -> str:
         return f"<BookingItem id={self.id} ticket_type_id={self.ticket_type_id} qty={self.quantity}>"
+
+    @property
+    def ticket_type_name(self) -> str:
+        """Lets response schemas read the name straight off the item."""
+        return self.ticket_type.name
     
