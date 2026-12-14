@@ -8,6 +8,8 @@ from app.schemas.booking import BookingCreate, BookingRead
 from app.schemas.common import Page
 from app.services import booking_service
 
+from app.services.booking_status import InvalidBookingTransitionError
+
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
 
 
@@ -56,4 +58,15 @@ def get_booking(booking_id: int, customer: CustomerUser, db: DbSession):
         booking = booking_service.get_customer_booking(db, customer, booking_id)
     except booking_service.BookingNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+    return BookingRead.model_validate(booking)
+
+@router.post("/{booking_id}/cancel", response_model=BookingRead)
+def cancel_booking(booking_id: int, customer: CustomerUser, db: DbSession):
+    """Cancel your own pending or confirmed booking and release its tickets."""
+    try:
+        booking = booking_service.cancel_booking(db, customer, booking_id)
+    except booking_service.BookingNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+    except InvalidBookingTransitionError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     return BookingRead.model_validate(booking)

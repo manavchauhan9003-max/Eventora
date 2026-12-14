@@ -10,7 +10,7 @@ from app.schemas.event import EventCreate, EventUpdate
 from app.utils.slug import slugify
 
 from datetime import UTC, datetime
-
+from app.services import booking_service
 from app.services.event_status import (
     DELETABLE_STATUSES,
     EDITABLE_STATUSES,
@@ -175,7 +175,9 @@ def cancel_event(db: Session, user: User, event_id: int) -> Event:
 
     ensure_transition(event.status, EventStatus.CANCELLED, actor)
     event.status = EventStatus.CANCELLED
-    # Phase 6 will hook refunds and notifications in here.
+    # Same transaction: no booking can outlive its cancelled event, and no ticket stays held.
+    # Phase 6 will add refunds for confirmed bookings here.
+    booking_service.cancel_bookings_for_event(db, event.id, _now())
     db.commit()
     return event
 

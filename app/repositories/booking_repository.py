@@ -1,7 +1,8 @@
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload, selectinload
+from datetime import datetime
 
-from app.models.booking import Booking, BookingItem
+from app.models.booking import Booking, BookingItem, BookingStatus
 
 _LOAD_ITEMS = selectinload(Booking.items).joinedload(BookingItem.ticket_type)
 
@@ -31,3 +32,51 @@ def list_by_customer(
         .limit(limit)
     )
     return list(items), total
+
+def ticket_type_ids(db: Session, booking_id: int) -> list[int]:
+    """Unlocked read. Safe: a booking's items never change after creation."""
+    return list(
+        db.scalars(select(BookingItem.ticket_type_id).where(BookingItem.booking_id == booking_id))
+    )
+
+
+def get_for_update(db: Session, booking_id: int) -> Booking | None:
+    return db.scalar(
+        select(Booking)
+        .where(Booking.id == booking_id)
+        .options(_LOAD_ITEMS)
+        .with_for_update(of=Booking)
+        .execution_options(populate_existing=True)  # never trust a stale cached copy
+    )
+
+
+def expired_pending_ids(
+    db: Session, now: datetime, limit: int, ticket_type_ids: list[int] | None = None
+) -> list[int]:
+    stmt = select(Booking.id).where(
+        Booking.status == BookingStatus.PENDING, Booking.expires_at <= now
+    )
+    if ticket_type_ids:
+        stmt = stmt.where(
+            Booking.id.in_(
+                select(BookingItem.booking_id).where(BookingItem.ticket_type_id.in_(ticket_type_ids))
+            )
+        )
+    return list(db.scalars(stmt.order_by(Booking.id).limit(limit)))
+
+
+def lock_live_for_event(db: Session, event_id: int) -> list[Booking]:
+    """Pending and confirmed bookings of an event, locked in ascending id order."""
+    return list(
+        db.scalars(
+            select(Booking)
+            .where(
+                Booking.event_id == event_id,
+                Booking.status.in_([BookingStatus.PENDING, BookingStatus.CONFIRMED]),
+            )
+            .options(_LOAD_ITEMS)
+            .order_by(Booking.id)
+            .with_for_update(of=Booking)
+            .execution_options(populate_existing=True)
+        )
+    )

@@ -364,3 +364,5 @@ Known gaps: `completed` is derived at read time until Phase 7; title search is a
 | POST | `/api/v1/bookings` | customer | holds tickets; server computes prices; 409 when sold out |
 | GET | `/api/v1/bookings` | customer | own bookings, newest first, paginated |
 | GET | `/api/v1/bookings/{id}` | customer | own booking only (404 otherwise) |
+
+| POST | `/api/v1/bookings/{id}/cancel` | customer | own booking; releases reserved or sold tickets |

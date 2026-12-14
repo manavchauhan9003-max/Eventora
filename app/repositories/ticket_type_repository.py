@@ -51,3 +51,8 @@ def lock_many(db: Session, ticket_type_ids: list[int]) -> list[TicketType]:
         .execution_options(populate_existing=True)  # refresh stale objects with locked values
     )
     return list(db.scalars(stmt))
+
+def ids_for_event(db: Session, event_id: int) -> list[int]:
+    return list(
+        db.scalars(select(TicketType.id).where(TicketType.event_id == event_id).order_by(TicketType.id))
+    )
