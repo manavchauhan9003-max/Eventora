@@ -13,6 +13,7 @@ from pydantic import (
 
 from app.models.event import EventStatus
 from app.schemas.category import CategoryRead
+from app.schemas.common import MAX_DB_INT
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=5000)]
@@ -42,7 +43,7 @@ class EventCreate(BaseModel):
 
     title: Title
     description: Description
-    category_id: int = Field(gt=0)
+    category_id: int = Field(gt=0,le=MAX_DB_INT)
     venue_name: Venue
     address: Address
     city: Locality
@@ -66,7 +67,7 @@ class EventUpdate(BaseModel):
 
     title: Title | None = None
     description: Description | None = None
-    category_id: int | None = Field(default=None, gt=0)
+    category_id: int | None = Field(default=None, gt=0,le=MAX_DB_INT)
     venue_name: Venue | None = None
     address: Address | None = None
     city: Locality | None = None

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Response, status
 from app.database.session import DbSession
 from app.dependencies.auth import CustomerUser
 from app.schemas.booking import BookingCreate, BookingRead
-from app.schemas.common import Page
+from app.schemas.common import Page, PathId
 from app.services import booking_service, idempotency
 from app.services.booking_status import InvalidBookingTransitionError
 

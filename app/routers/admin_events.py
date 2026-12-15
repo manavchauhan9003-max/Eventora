@@ -6,7 +6,7 @@ from app.database.session import DbSession
 from app.dependencies.auth import AdminUser, require_role
 from app.models.event import EventStatus
 from app.models.user import UserRole
-from app.schemas.common import Page
+from app.schemas.common import Page,PathId
 from app.schemas.event import AdminEventRead, RejectRequest
 from app.services import event_service
 from app.services.event_status import InvalidTransitionError

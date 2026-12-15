@@ -368,3 +368,39 @@ Known gaps: `completed` is derived at read time until Phase 7; title search is a
 | POST | `/api/v1/bookings/{id}/cancel` | customer | own booking; releases reserved or sold tickets |
 
 | POST | `/api/v1/bookings` | customer | optional `Idempotency-Key` header (8-64 chars): a retry returns the same booking (200 + `Idempotent-Replay: true`) |
+
+
+## Bookings (Phase 4)
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| POST | `/api/v1/events/{id}/ticket-types` | owner organizer | published, not-ended events only |
+| GET | `/api/v1/events/{id}/ticket-types` | public | active types with `quantity_available` |
+| GET | `/api/v1/events/{id}/ticket-types/manage` | owner organizer | all types and counters |
+| PATCH | `/api/v1/ticket-types/{id}` | owner organizer | cannot lower total below reserved + sold |
+| POST | `/api/v1/bookings` | customer | holds tickets; optional `Idempotency-Key` header |
+| GET | `/api/v1/bookings`, `/api/v1/bookings/{id}` | customer | own bookings only (404 otherwise) |
+| POST | `/api/v1/bookings/{id}/cancel` | customer | releases reserved or sold tickets |
+
+Money is integer paise. Prices are read from the database and snapshotted on each booking item.
+Inventory: `available = total - reserved - sold`. A PostgreSQL CHECK enforces `reserved + sold <= total`.
+
+**Concurrency rules.** Locks are always taken in this order: event, then ticket types by ascending id,
+then bookings by ascending id. Bookings take the event `FOR SHARE`; cancel/approve take it `FOR UPDATE`.
+No Redis or network call happens while row locks are held.
+
+**Expiry.** Holds last `BOOKING_HOLD_MINUTES`. Expired holds are released lazily when someone books the
+same ticket types, and by `python -m scripts.expire_bookings` (Celery will schedule it in Phase 7).
+
+**Redis is optional and fail-open.** It only deduplicates retries via `Idempotency-Key` (best effort).
+Without Redis bookings work normally; retries are just not deduplicated.
+
+**Operations.**
+```powershell
+python -m scripts.expire_bookings   # release overdue holds
+python -m scripts.check_inventory   # audit counters against bookings (exit code 1 on mismatch)
+```
+
+Known gaps: there is no confirm endpoint until payments (Phase 6); refunds on cancelling paid bookings
+(Phase 6); no rate limiting or per-customer ticket limits (Phase 9); idempotency is best effort, an exact
+version needs a unique `(customer_id, key)` row in PostgreSQL.

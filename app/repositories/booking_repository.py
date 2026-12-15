@@ -1,8 +1,9 @@
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 from datetime import datetime
 
 from app.models.booking import Booking, BookingItem, BookingStatus
+from app.models.ticket_type import TicketType
 
 _LOAD_ITEMS = selectinload(Booking.items).joinedload(BookingItem.ticket_type)
 
@@ -80,3 +81,28 @@ def lock_live_for_event(db: Session, event_id: int) -> list[Booking]:
             .execution_options(populate_existing=True)
         )
     )
+
+def inventory_discrepancies(db: Session) -> list[dict]:
+    """Ticket types whose counters disagree with their bookings. Healthy data returns []."""
+    pending = func.coalesce(
+        func.sum(BookingItem.quantity).filter(Booking.status == BookingStatus.PENDING), 0
+    )
+    confirmed = func.coalesce(
+        func.sum(BookingItem.quantity).filter(Booking.status == BookingStatus.CONFIRMED), 0
+    )
+    rows = db.execute(
+        select(
+            TicketType.id,
+            TicketType.quantity_reserved,
+            TicketType.quantity_sold,
+            pending.label("pending_quantity"),
+            confirmed.label("confirmed_quantity"),
+        )
+        .select_from(TicketType)
+        .outerjoin(BookingItem, BookingItem.ticket_type_id == TicketType.id)
+        .outerjoin(Booking, Booking.id == BookingItem.booking_id)
+        .group_by(TicketType.id)
+        .having(or_(TicketType.quantity_reserved != pending, TicketType.quantity_sold != confirmed))
+        .order_by(TicketType.id)
+    )
+    return [dict(row._mapping) for row in rows]

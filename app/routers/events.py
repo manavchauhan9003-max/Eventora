@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from app.database.session import DbSession
 from app.dependencies.auth import OptionalUser, OrganizerOrAdminUser, OrganizerUser
 from app.models.event import EventStatus
-from app.schemas.common import Page
+from app.schemas.common import Page, PathId,MAX_DB_INT
 from app.schemas.event import EventCreate, EventRead, EventUpdate, PublicEventRead
 from app.services import event_service
 from app.services.event_status import InvalidTransitionError
@@ -38,7 +38,7 @@ def create_event(payload: EventCreate, organizer: OrganizerUser, db: DbSession):
 def list_events(
     db: DbSession,
     q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
-    category_id: Annotated[int | None, Query(gt=0)] = None,
+    category_id: Annotated[int | None, Query(gt=0,le=MAX_DB_INT)] = None,
     city: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
     date_from: Annotated[AwareDatetime | None, Query()] = None,
     date_to: Annotated[AwareDatetime | None, Query()] = None,

@@ -323,3 +323,9 @@ def create_booking_idempotent(
     idempotency.complete(claim, booking.id)
     return booking, False
 
+def find_inventory_discrepancies(db: Session) -> list[dict]:
+    """Read-only audit of the central invariant. Used by tests and scripts/check_inventory.py."""
+    try:
+        return booking_repository.inventory_discrepancies(db)
+    finally:
+        db.rollback()  # end the read-only transaction
