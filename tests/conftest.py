@@ -9,7 +9,7 @@ os.environ["REDIS_ENABLED"] = "true"  # idempotency tests need it; they use Redi
 
 import itertools  # noqa: E402
 from datetime import UTC, datetime, timedelta  # noqa: E402
-
+from app.models.payment import Payment, PaymentStatus, Refund, RefundReason, RefundStatus  # noqa: E402
 from app.models.category import Category  # noqa: E402
 from app.models.event import Event, EventStatus  # noqa: E402
 from app.models.booking import Booking, BookingItem, BookingStatus  # noqa: E402
@@ -61,7 +61,10 @@ def clean_db(migrated_database: None) -> None:
     """Empty every table before each test (and restart ID counters)."""
     with engine.begin() as connection:
         connection.execute(
-            text("TRUNCATE users, refresh_sessions, categories, events, ticket_types, bookings, booking_items RESTART IDENTITY CASCADE")
+            text(
+    "TRUNCATE users, refresh_sessions, categories, events, ticket_types, "
+    "bookings, booking_items, payments, refunds, payment_webhook_events RESTART IDENTITY CASCADE"
+            )
         )
 
 
@@ -318,3 +321,75 @@ def make_booking(
 @pytest.fixture
 def other_customer(make_account) -> Account:
     return make_account("cust2@example.com", UserRole.CUSTOMER)
+
+
+@pytest.fixture
+def make_payment(clean_db: None, make_booking: Callable[..., Booking]) -> Callable[..., Payment]:
+    """Insert a payment directly with ANY status, filling the fields that status requires."""
+    counter = itertools.count(1)
+
+    def _make(
+        booking: Booking | None = None,
+        status: PaymentStatus | str = PaymentStatus.INITIATED,
+        **overrides: object,
+    ) -> Payment:
+        n = next(counter)
+        booking = booking or make_booking()
+        status = PaymentStatus(status)
+
+        values: dict[str, object] = {
+            "booking_id": booking.id,
+            "customer_id": booking.customer_id,
+            "amount_paise": booking.total_paise or 100,
+            "status": status,
+        }
+        if status in {PaymentStatus.CREATED, PaymentStatus.CAPTURED, PaymentStatus.REFUNDED}:
+            values["provider_order_id"] = f"order_TEST{n:010d}"
+        if status in {PaymentStatus.CAPTURED, PaymentStatus.REFUNDED}:
+            values["provider_payment_id"] = f"pay_TEST{n:010d}"
+            values["captured_at"] = datetime.now(UTC)
+        values.update(overrides)
+
+        with SessionLocal() as db:
+            payment = Payment(**values)
+            db.add(payment)
+            db.commit()
+            return payment
+
+    return _make
+
+
+@pytest.fixture
+def make_refund(clean_db: None, make_payment: Callable[..., Payment]) -> Callable[..., Refund]:
+    counter = itertools.count(1)
+
+    def _make(
+        payment: Payment | None = None,
+        status: RefundStatus | str = RefundStatus.PENDING,
+        reason: RefundReason | str = RefundReason.CUSTOMER_CANCEL,
+        **overrides: object,
+    ) -> Refund:
+        n = next(counter)
+        payment = payment or make_payment(status=PaymentStatus.CAPTURED)
+        status = RefundStatus(status)
+
+        values: dict[str, object] = {
+            "payment_id": payment.id,
+            "amount_paise": payment.amount_paise,
+            "reason": RefundReason(reason),
+            "status": status,
+        }
+        if status == RefundStatus.PROCESSED:
+            values["provider_refund_id"] = f"rfnd_TEST{n:010d}"
+            values["processed_at"] = datetime.now(UTC)
+        if status == RefundStatus.FAILED:
+            values["failure_reason"] = "Simulated gateway error"
+        values.update(overrides)
+
+        with SessionLocal() as db:
+            refund = Refund(**values)
+            db.add(refund)
+            db.commit()
+            return refund
+
+    return _make

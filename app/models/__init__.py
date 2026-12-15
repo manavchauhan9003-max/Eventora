@@ -1,6 +1,15 @@
 from app.models.booking import Booking, BookingItem, BookingStatus  # noqa: F401
 from app.models.category import Category  # noqa: F401
 from app.models.event import Event, EventStatus  # noqa: F401
+from app.models.payment import (  # noqa: F401
+    Payment,
+    PaymentStatus,
+    PaymentWebhookEvent,
+    Refund,
+    RefundReason,
+    RefundStatus,
+    WebhookEventStatus,
+)
 from app.models.refresh_session import RefreshSession  # noqa: F401
 from app.models.ticket_type import TicketType  # noqa: F401
 from app.models.user import User, UserRole  # noqa: F401

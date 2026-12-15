@@ -404,3 +404,14 @@ python -m scripts.check_inventory   # audit counters against bookings (exit code
 Known gaps: there is no confirm endpoint until payments (Phase 6); refunds on cancelling paid bookings
 (Phase 6); no rate limiting or per-customer ticket limits (Phase 9); idempotency is best effort, an exact
 version needs a unique `(customer_id, key)` row in PostgreSQL.
+
+
+## Payments data model (Phase 5)
+
+| Table | Purpose |
+|---|---|
+| `payments` | One row per Razorpay order. At most one *live* (`initiated`/`created`) payment per booking. |
+| `refunds` | Full refunds only. At most one non-failed refund per payment. |
+| `payment_webhook_events` | One row per Razorpay event; the unique event ID is the deduplication. |
+
+All amounts are integer paise (INR only). No endpoint exists yet; they arrive in the next steps.
