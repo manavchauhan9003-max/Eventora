@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Header, HTTPException, Query, Response, status
 
 from app.database.session import DbSession
+from app.schemas.common import PathId
 from app.dependencies.auth import CustomerUser
 from app.schemas.booking import BookingCreate, BookingRead
 from app.schemas.common import Page, PathId
@@ -86,7 +87,7 @@ def list_my_bookings(
 
 
 @router.get("/{booking_id}", response_model=BookingRead)
-def get_booking(booking_id: int, customer: CustomerUser, db: DbSession):
+def get_booking(booking_id: PathId, customer: CustomerUser, db: DbSession):
     try:
         booking = booking_service.get_customer_booking(db, customer, booking_id)
     except booking_service.BookingNotFoundError:
@@ -94,7 +95,7 @@ def get_booking(booking_id: int, customer: CustomerUser, db: DbSession):
     return BookingRead.model_validate(booking)
 
 @router.post("/{booking_id}/cancel", response_model=BookingRead)
-def cancel_booking(booking_id: int, customer: CustomerUser, db: DbSession):
+def cancel_booking(booking_id: PathId, customer: CustomerUser, db: DbSession):
     """Cancel your own pending or confirmed booking and release its tickets."""
     try:
         booking = booking_service.cancel_booking(db, customer, booking_id)

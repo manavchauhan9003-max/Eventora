@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
 from app.database.session import DbSession
+from app.schemas.common import PathId
 from app.dependencies.auth import OptionalUser, OrganizerOrAdminUser, OrganizerUser
 from app.models.event import EventStatus
 from app.schemas.common import Page, PathId,MAX_DB_INT
@@ -83,7 +84,7 @@ def list_my_events(
 
 
 @router.get("/{event_id}", response_model=EventRead)
-def get_event(event_id: int, viewer: OptionalUser, db: DbSession):
+def get_event(event_id: PathId, viewer: OptionalUser, db: DbSession):
     """Published events are public. Drafts etc. are visible only to the owner and admins."""
     try:
         event = event_service.get_visible_event(db, event_id, viewer)
@@ -93,7 +94,7 @@ def get_event(event_id: int, viewer: OptionalUser, db: DbSession):
 
 
 @router.patch("/{event_id}", response_model=EventRead)
-def update_event(event_id: int, payload: EventUpdate, organizer: OrganizerUser, db: DbSession):
+def update_event(event_id: PathId, payload: EventUpdate, organizer: OrganizerUser, db: DbSession):
     """Edit your own draft or rejected event."""
     try:
         event = event_service.update_event(db, organizer, event_id, payload)
@@ -112,7 +113,7 @@ def update_event(event_id: int, payload: EventUpdate, organizer: OrganizerUser, 
 
 
 @router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_event(event_id: int, organizer: OrganizerUser, db: DbSession) -> Response:
+def delete_event(event_id: PathId, organizer: OrganizerUser, db: DbSession) -> Response:
     """Delete your own draft or rejected event."""
     try:
         event_service.delete_event(db, organizer, event_id)
@@ -127,7 +128,7 @@ def delete_event(event_id: int, organizer: OrganizerUser, db: DbSession) -> Resp
 
 
 @router.post("/{event_id}/submit", response_model=EventRead)
-def submit_event(event_id: int, organizer: OrganizerUser, db: DbSession):
+def submit_event(event_id: PathId, organizer: OrganizerUser, db: DbSession):
     """Send your draft (or rejected) event to the admins for approval."""
     try:
         event = event_service.submit_event(db, organizer, event_id)
@@ -141,7 +142,7 @@ def submit_event(event_id: int, organizer: OrganizerUser, db: DbSession):
 
 
 @router.post("/{event_id}/cancel", response_model=EventRead)
-def cancel_event(event_id: int, user: OrganizerOrAdminUser, db: DbSession):
+def cancel_event(event_id: PathId, user: OrganizerOrAdminUser, db: DbSession):
     """Cancel an event: the owning organizer, or any admin."""
     try:
         event = event_service.cancel_event(db, user, event_id)

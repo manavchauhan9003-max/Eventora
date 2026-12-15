@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.database.session import DbSession
+from app.schemas.common import PathId
 from app.dependencies.auth import AdminUser, require_role
 from app.models.event import EventStatus
 from app.models.user import UserRole
@@ -60,7 +61,7 @@ def list_pending_events(
 
 
 @router.post("/{event_id}/approve", response_model=AdminEventRead)
-def approve_event(event_id: int, admin: AdminUser, db: DbSession):
+def approve_event(event_id: PathId, admin: AdminUser, db: DbSession):
     try:
         event = event_service.approve_event(db, admin, event_id)
     except event_service.EventNotFoundError:
@@ -76,7 +77,7 @@ def approve_event(event_id: int, admin: AdminUser, db: DbSession):
 
 
 @router.post("/{event_id}/reject", response_model=AdminEventRead)
-def reject_event(event_id: int, payload: RejectRequest, admin: AdminUser, db: DbSession):
+def reject_event(event_id: PathId, payload: RejectRequest, admin: AdminUser, db: DbSession):
     try:
         event = event_service.reject_event(db, admin, event_id, payload.reason)
     except event_service.EventNotFoundError:

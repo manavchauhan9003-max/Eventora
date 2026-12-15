@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, status
 
 from app.database.session import DbSession
+from app.schemas.common import PathId
 from app.dependencies.auth import OptionalUser, OrganizerUser
 from app.models.ticket_type import TicketType
 from app.schemas.ticket_type import (
@@ -29,7 +30,7 @@ def _present(model: type[PublicTicketTypeRead], ticket_type: TicketType):
     status_code=status.HTTP_201_CREATED,
 )
 def create_ticket_type(
-    event_id: int, payload: TicketTypeCreate, organizer: OrganizerUser, db: DbSession
+    event_id: PathId, payload: TicketTypeCreate, organizer: OrganizerUser, db: DbSession
 ):
     """Add a ticket type to your own published event."""
     try:
@@ -52,7 +53,7 @@ def create_ticket_type(
 
 
 @router.get("/events/{event_id}/ticket-types", response_model=list[PublicTicketTypeRead])
-def list_ticket_types(event_id: int, viewer: OptionalUser, db: DbSession):
+def list_ticket_types(event_id: PathId, viewer: OptionalUser, db: DbSession):
     """Active ticket types with availability. Visible whenever the event itself is visible."""
     try:
         ticket_types = ticket_type_service.list_public(db, event_id, viewer)
@@ -64,7 +65,7 @@ def list_ticket_types(event_id: int, viewer: OptionalUser, db: DbSession):
 @router.get(
     "/events/{event_id}/ticket-types/manage", response_model=list[OrganizerTicketTypeRead]
 )
-def manage_ticket_types(event_id: int, organizer: OrganizerUser, db: DbSession):
+def manage_ticket_types(event_id: PathId, organizer: OrganizerUser, db: DbSession):
     """Your own event's ticket types, including inactive ones and inventory counters."""
     try:
         ticket_types = ticket_type_service.list_for_organizer(db, organizer, event_id)
@@ -75,7 +76,7 @@ def manage_ticket_types(event_id: int, organizer: OrganizerUser, db: DbSession):
 
 @router.patch("/ticket-types/{ticket_type_id}", response_model=OrganizerTicketTypeRead)
 def update_ticket_type(
-    ticket_type_id: int, payload: TicketTypeUpdate, organizer: OrganizerUser, db: DbSession
+    ticket_type_id: PathId, payload: TicketTypeUpdate, organizer: OrganizerUser, db: DbSession
 ):
     """Edit one of your ticket types (price changes apply to future bookings only)."""
     try:
