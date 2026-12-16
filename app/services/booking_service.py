@@ -19,6 +19,7 @@ from app.services.booking_status import (
     BookingActor,
     ensure_transition,
     inventory_effect,
+    InvalidBookingTransitionError,
 )
 
 from app.services import idempotency
@@ -329,3 +330,23 @@ def find_inventory_discrepancies(db: Session) -> list[dict]:
         return booking_repository.inventory_discrepancies(db)
     finally:
         db.rollback()  # end the read-only transaction
+
+# Public name for other services (payments) that must follow the same lock order.
+locked_booking = _locked
+
+
+def confirm_free_booking(db: Session, customer: User, booking_id: int) -> Booking:
+    """Confirm a pending booking whose total is 0. Paid bookings go through payments instead."""
+    booking = get_customer_booking(db, customer, booking_id)  # 404 unless it is theirs
+    if booking.total_paise != 0:  # the total never changes after creation
+        raise BookingValidationError("This booking is not free; it must be paid for")
+    if booking.status == BookingStatus.CONFIRMED:
+        return booking  # idempotent
+    try:
+        return confirm_booking(db, booking_id)
+    except InvalidBookingTransitionError:
+        db.rollback()
+        booking = get_customer_booking(db, customer, booking_id)
+        if booking.status == BookingStatus.CONFIRMED:  # a concurrent request won
+            return booking
+        raise

@@ -41,6 +41,8 @@ from dataclasses import dataclass  # noqa: E402
 
 from app.models.ticket_type import TicketType  # noqa: E402
 
+import time  # noqa: E402
+
 PASSWORD = "Sup3rSecret9"
 _PASSWORD_HASH = hash_password(PASSWORD)  # hashed once: Argon2 is deliberately slow
 
@@ -418,10 +420,31 @@ class FakeGateway:
         )
 
 
+class FakeGateway:
+    """Stands in for Razorpay. Records calls; `.error` simulates an outage; `.delay` simulates latency."""
+
+    def __init__(self) -> None:
+        self.orders: list[dict] = []
+        self.error: Exception | None = None
+        self.delay: float = 0.0
+        self._counter = itertools.count(1)
+
+    def create_order(self, *, amount_paise: int, receipt: str, notes: dict[str, str]) -> GatewayOrder:
+        if self.delay:
+            time.sleep(self.delay)
+        if self.error is not None:
+            raise self.error
+        self.orders.append({"amount_paise": amount_paise, "receipt": receipt, "notes": notes})
+        return GatewayOrder(
+            order_id=f"order_FAKE{next(self._counter):08d}", amount_paise=amount_paise, currency="INR"
+        )
+
+
 @pytest.fixture
-def fake_gateway(monkeypatch: pytest.MonkeyPatch) -> FakeGateway:
+def fake_gateway(monkeypatch: pytest.MonkeyPatch) -> Generator[FakeGateway, None, None]:
     gateway = FakeGateway()
     original = payment_gateway.get_gateway
-    app.dependency_overrides[original] = lambda: gateway  # HTTP routes (cleared by the client fixture)
+    app.dependency_overrides[original] = lambda: gateway  # HTTP routes
     monkeypatch.setattr(payment_gateway, "get_gateway", lambda: gateway)  # direct callers
-    return gateway
+    yield gateway
+    app.dependency_overrides.pop(original, None)  # never leak the fake into later tests

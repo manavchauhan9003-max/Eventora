@@ -421,3 +421,6 @@ All amounts are integer paise (INR only). No endpoint exists yet; they arrive in
 | `RAZORPAY_WEBHOOK_SECRET` | Secret you choose when creating the Dashboard webhook | none (required in production) |
 | `RAZORPAY_TIMEOUT_SECONDS` | Timeout for Razorpay API calls (1–60) | `10` |
 | `PAYMENT_WINDOW_MINUTES` | How long a booking is held while the customer pays (1–120) | `15` |
+
+| POST | `/api/v1/bookings/{id}/payments` | customer | creates (or returns) the Razorpay order; no body, amount comes from the booking; 200 on replay, 201 on create |
+| POST | `/api/v1/bookings/{id}/confirm-free` | customer | confirms a pending booking whose total is 0 |

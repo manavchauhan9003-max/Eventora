@@ -6,8 +6,9 @@ from app.database.session import DbSession
 from app.schemas.common import PathId
 from app.dependencies.auth import CustomerUser
 from app.schemas.booking import BookingCreate, BookingRead
-from app.schemas.common import Page, PathId
+from app.schemas.common import Page, PathId 
 from app.services import booking_service, idempotency
+from app.services.booking_service import HoldExpiredError 
 from app.services.booking_status import InvalidBookingTransitionError
 
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
@@ -101,6 +102,21 @@ def cancel_booking(booking_id: PathId, customer: CustomerUser, db: DbSession):
         booking = booking_service.cancel_booking(db, customer, booking_id)
     except booking_service.BookingNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+    except InvalidBookingTransitionError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    return BookingRead.model_validate(booking)
+
+@router.post("/{booking_id}/confirm-free", response_model=BookingRead)
+def confirm_free_booking(booking_id: PathId, customer: CustomerUser, db: DbSession):
+    """Confirm a pending booking whose total is 0 (no payment needed)."""
+    try:
+        booking = booking_service.confirm_free_booking(db, customer, booking_id)
+    except booking_service.BookingNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+    except booking_service.BookingValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except booking_service.HoldExpiredError:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The hold on these tickets has expired")
     except InvalidBookingTransitionError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     return BookingRead.model_validate(booking)

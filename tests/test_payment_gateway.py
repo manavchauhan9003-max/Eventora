@@ -162,7 +162,7 @@ def test_an_explicit_timeout_is_not_overridden() -> None:
 
 def test_a_client_without_a_session_still_builds_but_warns(caplog) -> None:
     caplog.set_level(logging.WARNING)
-    client = FakeSDKClient(FakeOrderApi())  # no .session attribute
+    client = FakeSDKClient(FakeOrderApi())
 
     RazorpayGateway("rzp_test_abc", "s", 5.0, client=client)
 
