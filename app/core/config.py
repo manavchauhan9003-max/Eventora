@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -53,6 +53,13 @@ class Settings(BaseSettings):
     redis_db: int = Field(default=0, ge=0, le=15)
     redis_password: SecretStr | None = None
 
+    # Razorpay (all optional outside production; the payment endpoints answer 503 until configured)
+    razorpay_key_id: str | None = None
+    razorpay_key_secret: SecretStr | None = None
+    razorpay_webhook_secret: SecretStr | None = None
+    razorpay_timeout_seconds: float = Field(default=10.0, ge=1, le=60)
+    payment_window_minutes: int = Field(default=15, ge=1, le=120)
+
     @field_validator("secret_key")
     @classmethod
     def _secret_key_long_enough(cls, value: SecretStr) -> SecretStr:
@@ -74,7 +81,39 @@ class Settings(BaseSettings):
             database=self.postgres_db,
         )
 
+    @field_validator(
+        "razorpay_key_id", "razorpay_key_secret", "razorpay_webhook_secret", mode="before"
+    )
+    @classmethod
+    def _blank_means_unset(cls, value: object) -> object:
+        """`RAZORPAY_KEY_ID=` in a .env file arrives as "": treat that as not set."""
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @model_validator(mode="after")
+    def _check_razorpay_settings(self) -> "Settings":
+        key_id, key_secret = self.razorpay_key_id, self.razorpay_key_secret
+        if (key_id is None) != (key_secret is None):
+            raise ValueError("RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must be set together")
+        if key_id is not None:
+            expected = "rzp_live_" if self.environment == "production" else "rzp_test_"
+            if not key_id.startswith(expected):
+                raise ValueError(
+                    f"RAZORPAY_KEY_ID must start with '{expected}' when ENVIRONMENT={self.environment}"
+                )
+        if self.environment == "production" and (
+            key_id is None or self.razorpay_webhook_secret is None
+        ):
+            raise ValueError("Razorpay keys and the webhook secret are required in production")
+        return self
+
+    @property
+    def razorpay_enabled(self) -> bool:
+        return self.razorpay_key_id is not None and self.razorpay_key_secret is not None
+
 
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+

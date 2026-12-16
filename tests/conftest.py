@@ -6,6 +6,13 @@ os.environ["POSTGRES_DB"] = TEST_DB_NAME
 os.environ["ENVIRONMENT"] = "testing"
 os.environ["REDIS_DB"] = "15"  # tests never touch the development Redis database
 os.environ["REDIS_ENABLED"] = "true"  # idempotency tests need it; they use Redis DB 15, never DB 0
+# Environment variables beat .env, so the suite never sees your real Razorpay keys.
+os.environ["RAZORPAY_KEY_ID"] = "rzp_test_unittests"
+os.environ["RAZORPAY_KEY_SECRET"] = "unit-test-key-secret"
+os.environ["RAZORPAY_WEBHOOK_SECRET"] = "unit-test-webhook-secret"
+
+from app.services import payment_gateway  # noqa: E402
+from app.services.payment_gateway import GatewayOrder  # noqa: E402
 
 import itertools  # noqa: E402
 from datetime import UTC, datetime, timedelta  # noqa: E402
@@ -393,3 +400,28 @@ def make_refund(clean_db: None, make_payment: Callable[..., Payment]) -> Callabl
             return refund
 
     return _make
+
+class FakeGateway:
+    """Stands in for Razorpay. Records calls; set `.error` to simulate an outage."""
+
+    def __init__(self) -> None:
+        self.orders: list[dict] = []
+        self.error: Exception | None = None
+        self._counter = itertools.count(1)
+
+    def create_order(self, *, amount_paise: int, receipt: str, notes: dict[str, str]) -> GatewayOrder:
+        if self.error is not None:
+            raise self.error
+        self.orders.append({"amount_paise": amount_paise, "receipt": receipt, "notes": notes})
+        return GatewayOrder(
+            order_id=f"order_FAKE{next(self._counter):08d}", amount_paise=amount_paise, currency="INR"
+        )
+
+
+@pytest.fixture
+def fake_gateway(monkeypatch: pytest.MonkeyPatch) -> FakeGateway:
+    gateway = FakeGateway()
+    original = payment_gateway.get_gateway
+    app.dependency_overrides[original] = lambda: gateway  # HTTP routes (cleared by the client fixture)
+    monkeypatch.setattr(payment_gateway, "get_gateway", lambda: gateway)  # direct callers
+    return gateway

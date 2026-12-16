@@ -415,3 +415,9 @@ version needs a unique `(customer_id, key)` row in PostgreSQL.
 | `payment_webhook_events` | One row per Razorpay event; the unique event ID is the deduplication. |
 
 All amounts are integer paise (INR only). No endpoint exists yet; they arrive in the next steps.
+
+| `RAZORPAY_KEY_ID` | Public key ID (`rzp_test_...`; `rzp_live_...` only in production) | none |
+| `RAZORPAY_KEY_SECRET` | API secret. Server only, never sent to clients | none |
+| `RAZORPAY_WEBHOOK_SECRET` | Secret you choose when creating the Dashboard webhook | none (required in production) |
+| `RAZORPAY_TIMEOUT_SECONDS` | Timeout for Razorpay API calls (1–60) | `10` |
+| `PAYMENT_WINDOW_MINUTES` | How long a booking is held while the customer pays (1–120) | `15` |

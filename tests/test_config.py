@@ -8,6 +8,8 @@ OPTIONAL_ENV_VARS = (
     "ACCESS_TOKEN_EXPIRE_MINUTES", "JWT_ISSUER", "JWT_ALGORITHM", "ENVIRONMENT",
     "BOOKING_HOLD_MINUTES", "BOOKING_MAX_ITEMS", "BOOKING_MAX_QUANTITY_PER_ITEM",
     "REDIS_ENABLED", "REDIS_HOST", "REDIS_PORT", "REDIS_DB", "REDIS_PASSWORD",
+    "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET",
+    "RAZORPAY_TIMEOUT_SECONDS", "PAYMENT_WINDOW_MINUTES",
 )
 VALID_SECRET = "k" * 40
 
@@ -124,3 +126,83 @@ def test_redis_password_is_masked() -> None:
     settings = make_settings(redis_password="redis-secret-marker")
 
     assert "redis-secret-marker" not in repr(settings)
+
+def test_razorpay_defaults_to_disabled() -> None:
+    settings = make_settings()
+
+    assert settings.razorpay_enabled is False
+    assert settings.razorpay_key_id is None
+    assert settings.razorpay_webhook_secret is None
+    assert settings.payment_window_minutes == 15
+    assert settings.razorpay_timeout_seconds == 10
+
+
+def test_blank_razorpay_values_count_as_unset() -> None:
+    settings = make_settings(razorpay_key_id="  ", razorpay_key_secret="", razorpay_webhook_secret="")
+
+    assert settings.razorpay_key_id is None
+    assert settings.razorpay_key_secret is None
+    assert settings.razorpay_webhook_secret is None
+
+
+def test_a_valid_test_key_pair_enables_razorpay() -> None:
+    settings = make_settings(razorpay_key_id="rzp_test_abc", razorpay_key_secret="s3cret")
+
+    assert settings.razorpay_enabled is True
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"razorpay_key_id": "rzp_test_abc"}, {"razorpay_key_secret": "s3cret"}],
+)
+def test_key_id_and_secret_must_come_together(overrides) -> None:
+    with pytest.raises(ValidationError):
+        make_settings(**overrides)
+
+
+@pytest.mark.parametrize(
+    ("environment", "key_id", "webhook_secret", "valid"),
+    [
+        ("development", "rzp_test_abc", None, True),
+        ("testing", "rzp_test_abc", None, True),
+        ("development", "rzp_live_abc", None, False),    # a live key must never run in development
+        ("development", "not-a-razorpay-key", None, False),
+        ("production", "rzp_live_abc", "whsec-value", True),
+        ("production", "rzp_test_abc", "whsec-value", False),  # a test key must never run in production
+        ("production", "rzp_live_abc", None, False),     # webhook secret required
+        ("production", None, None, False),               # keys required
+    ],
+)
+def test_razorpay_keys_must_match_the_environment(environment, key_id, webhook_secret, valid) -> None:
+    overrides = {"environment": environment, "razorpay_webhook_secret": webhook_secret}
+    if key_id:
+        overrides.update(razorpay_key_id=key_id, razorpay_key_secret="s3cret")
+
+    if valid:
+        make_settings(**overrides)
+    else:
+        with pytest.raises(ValidationError):
+            make_settings(**overrides)
+
+
+def test_razorpay_secrets_are_masked_and_never_in_error_text() -> None:
+    settings = make_settings(
+        razorpay_key_id="rzp_test_abc",
+        razorpay_key_secret="key-secret-marker",
+        razorpay_webhook_secret="webhook-secret-marker",
+    )
+    assert "key-secret-marker" not in repr(settings)
+    assert "webhook-secret-marker" not in repr(settings)
+
+    with pytest.raises(ValidationError) as exc_info:
+        make_settings(razorpay_key_id="rzp_live_abc", razorpay_key_secret="key-secret-marker")
+    assert "key-secret-marker" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("razorpay_timeout_seconds", 0.5), ("razorpay_timeout_seconds", 61), ("payment_window_minutes", 0), ("payment_window_minutes", 121)],
+)
+def test_payment_bounds_are_enforced(field, value) -> None:
+    with pytest.raises(ValidationError):
+        make_settings(**{field: value})
