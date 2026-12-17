@@ -350,3 +350,12 @@ def confirm_free_booking(db: Session, customer: User, booking_id: int) -> Bookin
         if booking.status == BookingStatus.CONFIRMED:  # a concurrent request won
             return booking
         raise
+
+def confirm_locked(booking: Booking, ticket_types: dict[int, TicketType], now: datetime) -> None:
+    """Confirm inside a transaction the CALLER already locked and will commit."""
+    _apply_transition(booking, BookingStatus.CONFIRMED, BookingActor.SYSTEM, now, ticket_types)
+
+
+def expire_locked(booking: Booking, ticket_types: dict[int, TicketType], now: datetime) -> None:
+    """Release an overdue hold inside a transaction the caller locked and will commit."""
+    _apply_transition(booking, BookingStatus.EXPIRED, BookingActor.SYSTEM, now, ticket_types)

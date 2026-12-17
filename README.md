@@ -424,3 +424,5 @@ All amounts are integer paise (INR only). No endpoint exists yet; they arrive in
 
 | POST | `/api/v1/bookings/{id}/payments` | customer | creates (or returns) the Razorpay order; no body, amount comes from the booking; 200 on replay, 201 on create |
 | POST | `/api/v1/bookings/{id}/confirm-free` | customer | confirms a pending booking whose total is 0 |
+
+| POST | `/api/v1/payments/verify` | customer | body: Checkout's order id, payment id, signature. 200 confirmed, 202 authorized-not-captured, 400 bad signature, 409 mismatch or unfulfilled (refund queued) |

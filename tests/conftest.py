@@ -12,7 +12,7 @@ os.environ["RAZORPAY_KEY_SECRET"] = "unit-test-key-secret"
 os.environ["RAZORPAY_WEBHOOK_SECRET"] = "unit-test-webhook-secret"
 
 from app.services import payment_gateway  # noqa: E402
-from app.services.payment_gateway import GatewayOrder  # noqa: E402
+from app.services.payment_gateway import GatewayOrder, GatewayRejectedError, GatewayPayment  # noqa: E402
 
 import itertools  # noqa: E402
 from datetime import UTC, datetime, timedelta  # noqa: E402
@@ -404,28 +404,14 @@ def make_refund(clean_db: None, make_payment: Callable[..., Payment]) -> Callabl
     return _make
 
 class FakeGateway:
-    """Stands in for Razorpay. Records calls; set `.error` to simulate an outage."""
+    """Stands in for Razorpay. `.error`/`.fetch_error` simulate outages; `.delay` simulates latency."""
 
     def __init__(self) -> None:
         self.orders: list[dict] = []
         self.error: Exception | None = None
-        self._counter = itertools.count(1)
-
-    def create_order(self, *, amount_paise: int, receipt: str, notes: dict[str, str]) -> GatewayOrder:
-        if self.error is not None:
-            raise self.error
-        self.orders.append({"amount_paise": amount_paise, "receipt": receipt, "notes": notes})
-        return GatewayOrder(
-            order_id=f"order_FAKE{next(self._counter):08d}", amount_paise=amount_paise, currency="INR"
-        )
-
-
-class FakeGateway:
-    """Stands in for Razorpay. Records calls; `.error` simulates an outage; `.delay` simulates latency."""
-
-    def __init__(self) -> None:
-        self.orders: list[dict] = []
-        self.error: Exception | None = None
+        self.fetch_error: Exception | None = None
+        self.fetch_calls: list[str] = []
+        self.payments: dict[str, GatewayPayment] = {}
         self.delay: float = 0.0
         self._counter = itertools.count(1)
 
@@ -435,16 +421,38 @@ class FakeGateway:
         if self.error is not None:
             raise self.error
         self.orders.append({"amount_paise": amount_paise, "receipt": receipt, "notes": notes})
-        return GatewayOrder(
-            order_id=f"order_FAKE{next(self._counter):08d}", amount_paise=amount_paise, currency="INR"
-        )
+        return GatewayOrder(order_id=f"order_FAKE{next(self._counter):08d}", amount_paise=amount_paise, currency="INR")
 
+    def add_payment(self, payment_id: str, order_id: str, amount_paise: int, status: str = "captured", currency: str = "INR") -> None:
+        self.payments[payment_id] = GatewayPayment(payment_id, order_id, amount_paise, currency, status)
 
+    def fetch_payment(self, payment_id: str) -> GatewayPayment:
+        self.fetch_calls.append(payment_id)
+        if self.fetch_error is not None:
+            raise self.fetch_error
+        if payment_id not in self.payments:
+            raise GatewayRejectedError("unknown payment")
+        return self.payments[payment_id]
+    
 @pytest.fixture
-def fake_gateway(monkeypatch: pytest.MonkeyPatch) -> Generator[FakeGateway, None, None]:
+def fake_gateway(monkeypatch):
     gateway = FakeGateway()
-    original = payment_gateway.get_gateway
-    app.dependency_overrides[original] = lambda: gateway  # HTTP routes
-    monkeypatch.setattr(payment_gateway, "get_gateway", lambda: gateway)  # direct callers
-    yield gateway
-    app.dependency_overrides.pop(original, None)  # never leak the fake into later tests
+
+    # Preserve the original function used by FastAPI's Depends().
+    original_get_gateway = payment_gateway.get_gateway
+
+    # Support direct callers.
+    monkeypatch.setattr(
+        payment_gateway,
+        "get_gateway",
+        lambda: gateway,
+    )
+
+    # Support FastAPI dependency injection.
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        original_get_gateway,
+        lambda: gateway,
+    )
+
+    return gateway

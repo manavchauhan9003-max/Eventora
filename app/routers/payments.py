@@ -6,8 +6,10 @@ from app.core.config import get_settings
 from app.database.session import DbSession
 from app.dependencies.auth import CustomerUser
 from app.schemas.common import PathId
-from app.schemas.payment import PaymentOrderRead
-from app.services import booking_service, payment_gateway, payment_service
+from app.schemas.payment import PaymentOrderRead, PaymentVerifyRead, PaymentVerifyRequest
+from app.services import booking_service, payment_gateway, payment_service 
+from app.services.payment_service import SettleKind
+from fastapi.responses import JSONResponse
 
 router = APIRouter(tags=["Payments"])
 
@@ -60,4 +62,45 @@ def create_payment_order(
         razorpay_key_id=get_settings().razorpay_key_id,
         razorpay_order_id=payment.provider_order_id,
         hold_expires_at=booking.expires_at,
+    )
+
+@router.post("/payments/verify", response_model=PaymentVerifyRead)
+def verify_payment(
+    payload: PaymentVerifyRequest, customer: CustomerUser, db: DbSession, gateway: Gateway, response: Response
+):
+    """Confirm a Checkout payment. The booking is confirmed only after the signature AND the
+    provider's own record say the money was captured."""
+    try:
+        settlement = payment_service.verify_payment(
+            db, gateway, customer, payload.razorpay_order_id, payload.razorpay_payment_id,
+            payload.razorpay_signature,
+        )
+    except payment_service.PaymentNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Payment not found")
+    except payment_service.InvalidSignatureError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid payment signature")
+    except payment_service.PaymentMismatchError:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Payment does not match this order")
+    except payment_service.PaymentNotCompletedError:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The payment has not been completed")
+    except payment_service.PaymentNotCapturedYetError:
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={"detail": "Payment authorized; the booking confirms automatically once it is captured"},
+        )
+    except payment_gateway.GatewayError:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="The payment provider is unavailable. Please retry.")
+
+    if settlement.kind == SettleKind.UNFULFILLED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Your payment was received but this booking could no longer be confirmed. A refund has been queued.",
+        )
+    response.headers["Cache-Control"] = "no-store"
+    return PaymentVerifyRead(
+        payment_id=settlement.payment.id,
+        booking_id=settlement.booking.id,
+        booking_reference=settlement.booking.reference,
+        payment_status=settlement.payment.status,
+        booking_status=settlement.booking.status,
     )

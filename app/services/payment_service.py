@@ -2,20 +2,22 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from enum import StrEnum
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models.booking import Booking, BookingStatus
-from app.models.payment import Payment, PaymentStatus
+from app.models.payment import Payment, PaymentStatus, Refund, RefundReason
 from app.models.user import User
 from app.repositories import payment_repository
-from app.services import booking_service
+from app.services import booking_service, payment_gateway
 from app.services.payment_gateway import (
     MIN_ORDER_PAISE,
     GatewayError,
     GatewayRejectedError,
     PaymentGateway,
+    GatewayNotConfiguredError,
 )
 
 logger = logging.getLogger(__name__)
@@ -152,3 +154,147 @@ def _store_order(db: Session, payment_id: int, order_id: str) -> Payment:
     payment.status = PaymentStatus.CREATED
     db.commit()
     return payment
+
+class PaymentNotFoundError(Exception):
+    pass
+
+
+class InvalidSignatureError(Exception):
+    pass
+
+
+class PaymentMismatchError(Exception):
+    """The provider's data does not match our records (order, amount, currency, or payment id)."""
+
+
+class PaymentNotCapturedYetError(Exception):
+    """Authorized but not captured: the webhook will settle it when it is."""
+
+
+class PaymentNotCompletedError(Exception):
+    pass
+
+
+class SettleKind(StrEnum):
+    CONFIRMED = "confirmed"                  # this call confirmed the booking
+    ALREADY_CONFIRMED = "already_confirmed"  # an earlier call did
+    UNFULFILLED = "unfulfilled"              # money received, booking not confirmed: refund queued
+
+
+@dataclass(frozen=True)
+class Settlement:
+    payment: Payment
+    booking: Booking
+    kind: SettleKind
+
+
+def settle_captured_payment(
+    db: Session,
+    payment_id: int,
+    provider_payment_id: str,
+    *,
+    amount_paise: int | None = None,
+    currency: str | None = None,
+    now: datetime | None = None,
+) -> Settlement:
+    """Record a captured payment and confirm its booking. Shared by /payments/verify and the webhook.
+
+    Idempotent. Locks: ticket types -> booking -> payment. No external calls happen here."""
+    now = now or _now()
+    booking_id = payment_repository.get_booking_id(db, payment_id)
+    if booking_id is None:
+        raise PaymentNotFoundError
+
+    with booking_service.locked_booking(db, booking_id) as (booking, ticket_types):
+        payment = payment_repository.get_for_update(db, payment_id)
+        if payment is None or payment.booking_id != booking.id:
+            raise PaymentNotFoundError
+        if (amount_paise is not None and amount_paise != payment.amount_paise) or (
+            currency is not None and currency != payment.currency
+        ):
+            raise PaymentMismatchError
+
+        if payment.status in (PaymentStatus.CAPTURED, PaymentStatus.REFUNDED):
+            if payment.provider_payment_id != provider_payment_id:
+                raise PaymentMismatchError  # a different payment claims the same order
+            db.commit()  # nothing changed: ends the transaction and releases the locks
+            kind = (
+                SettleKind.ALREADY_CONFIRMED
+                if booking.status == BookingStatus.CONFIRMED
+                else SettleKind.UNFULFILLED
+            )
+            return Settlement(payment, booking, kind)
+
+        payment.status = PaymentStatus.CAPTURED
+        payment.provider_payment_id = provider_payment_id
+        payment.captured_at = now
+        payment.failure_reason = None
+
+        if booking.status == BookingStatus.PENDING and booking.expires_at > now:
+            booking_service.confirm_locked(booking, ticket_types, now)
+            payment_repository.cancel_other_live(db, booking.id, payment.id)
+            kind = SettleKind.CONFIRMED
+        else:
+            if booking.status == BookingStatus.PENDING:  # overdue hold: free the tickets now
+                booking_service.expire_locked(booking, ticket_types, now)
+            # Late payment, cancelled booking, or a duplicate payment: queue a full refund (Step 8 sends it).
+            payment_repository.add_refund(
+                db,
+                Refund(
+                    payment_id=payment.id,
+                    amount_paise=payment.amount_paise,
+                    reason=RefundReason.LATE_PAYMENT,
+                ),
+            )
+            kind = SettleKind.UNFULFILLED
+        db.commit()
+    return Settlement(payment, booking, kind)
+
+
+def verify_payment(
+    db: Session,
+    gateway: PaymentGateway,
+    customer: User,
+    order_id: str,
+    provider_payment_id: str,
+    signature: str,
+) -> Settlement:
+    customer_id = customer.id  # read once: the rollback below expires loaded objects
+    payment = payment_repository.get_by_order_id(db, order_id)
+    if payment is None or payment.customer_id != customer_id:
+        raise PaymentNotFoundError  # same answer for "unknown" and "not yours"
+    payment_id, stored_order_id = payment.id, payment.provider_order_id
+    amount_paise, currency = payment.amount_paise, payment.currency
+    already_captured = (
+        payment.status in (PaymentStatus.CAPTURED, PaymentStatus.REFUNDED)
+        and payment.provider_payment_id == provider_payment_id
+    )
+    db.rollback()  # end the read transaction: no connection is held during the Razorpay call
+
+    secret = get_settings().razorpay_key_secret
+    if secret is None:
+        raise GatewayNotConfiguredError
+    if not payment_gateway.verify_payment_signature(
+        stored_order_id, provider_payment_id, signature, secret.get_secret_value()
+    ):
+        logger.warning("Invalid payment signature for payment %s", payment_id)
+        raise InvalidSignatureError
+
+    if already_captured:
+        return settle_captured_payment(db, payment_id, provider_payment_id)
+
+    fetched = gateway.fetch_payment(provider_payment_id)  # GatewayError propagates
+    if (
+        fetched.order_id != stored_order_id
+        or fetched.amount_paise != amount_paise
+        or fetched.currency != currency
+    ):
+        logger.error("Provider data does not match payment %s", payment_id)
+        raise PaymentMismatchError
+    if fetched.status == "authorized":
+        raise PaymentNotCapturedYetError
+    if fetched.status != "captured":
+        raise PaymentNotCompletedError
+    return settle_captured_payment(
+        db, payment_id, provider_payment_id, amount_paise=fetched.amount_paise, currency=fetched.currency
+    )

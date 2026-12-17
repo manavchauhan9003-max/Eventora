@@ -36,12 +36,21 @@ class GatewayOrder:
     amount_paise: int
     currency: str
 
+@dataclass(frozen=True)
+class GatewayPayment:
+    payment_id: str
+    order_id: str
+    amount_paise: int
+    currency: str
+    status: str  # e.g. created, authorized, captured, failed, refunded
+
 
 class PaymentGateway(Protocol):
     def create_order(
         self, *, amount_paise: int, receipt: str, notes: dict[str, str]
     ) -> GatewayOrder: ...
 
+    def fetch_payment(self, payment_id: str) -> GatewayPayment: ...
 
 class RazorpayGateway:
     def __init__(
@@ -107,17 +116,48 @@ class RazorpayGateway:
             raise GatewayError("Unexpected response from Razorpay")
         return GatewayOrder(order_id=order_id, amount_paise=amount_paise, currency=CURRENCY)
 
+    def fetch_payment(self, payment_id: str) -> GatewayPayment:
+        try:
+            data = self._client.payment.fetch(payment_id)
+        except BadRequestError as exc:
+            logger.error("Razorpay rejected a payment lookup (%s)", type(exc).__name__)
+            raise GatewayRejectedError("Razorpay rejected the request") from None
+        except Exception as exc:
+            logger.warning("Razorpay payment lookup failed (%s)", type(exc).__name__)
+            raise GatewayError("Razorpay is unavailable") from None
+
+        if not isinstance(data, dict) or data.get("id") != payment_id or not all(
+            isinstance(data.get(key), expected)
+            for key, expected in (("order_id", str), ("amount", int), ("currency", str), ("status", str))
+        ):
+            logger.error("Razorpay returned an unexpected payment response")
+            raise GatewayError("Unexpected response from Razorpay")
+        return GatewayPayment(
+            payment_id=payment_id,
+            order_id=data["order_id"],
+            amount_paise=data["amount"],
+            currency=data["currency"],
+            status=data["status"],
+        )
+
+
+def _signatures_match(expected_hex: str, provided: str | None) -> bool:
+    if not provided:
+        return False
+    # Bytes on both sides: compare_digest raises TypeError for non-ASCII str.
+    return hmac.compare_digest(expected_hex.encode("ascii"), provided.strip().encode("utf-8", "replace"))
+
 
 def verify_webhook_signature(raw_body: bytes, signature: str | None, secret: str) -> bool:
-    """HMAC-SHA256 of the RAW body with the webhook secret, compared in constant time.
-
-    Never pass a parsed-and-reserialized body: the signature covers the exact bytes."""
-    if not signature:
-        return False
+    """HMAC-SHA256 of the RAW body with the webhook secret, compared in constant time."""
     expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
-    # Bytes on both sides: compare_digest raises TypeError for non-ASCII str.
-    return hmac.compare_digest(expected.encode("ascii"), signature.strip().encode("utf-8", "replace"))
+    return _signatures_match(expected, signature)
 
+
+def verify_payment_signature(order_id: str, payment_id: str, signature: str | None, secret: str) -> bool:
+    """HMAC-SHA256 of 'order_id|payment_id' with the key secret. Use OUR stored order_id."""
+    expected = hmac.new(secret.encode("utf-8"), f"{order_id}|{payment_id}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return _signatures_match(expected, signature)
 
 @lru_cache
 def _build_gateway(key_id: str, key_secret: str, timeout_seconds: float) -> RazorpayGateway:
