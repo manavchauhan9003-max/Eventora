@@ -1,13 +1,13 @@
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.core.config import get_settings
 from app.models.event import EventStatus
 from app.models.ticket_type import TicketType
 from app.models.user import User
-from app.repositories import booking_repository, event_repository, ticket_type_repository
+from app.repositories import booking_repository, event_repository, ticket_type_repository, payment_repository
 from app.schemas.booking import BookingCreate
 from app.utils.reference import generate_booking_reference
 
@@ -203,6 +203,9 @@ def _apply_transition(
         ticket_type.quantity_sold += d_sold * item.quantity
     booking.status = target
     setattr(booking, _TIMESTAMP_FIELD[target], now)
+    if target in (BookingStatus.CANCELLED, BookingStatus.EXPIRED):
+        # No tickets will come from this booking: retire its open payment order too.
+        payment_repository.retire_open_orders(object_session(booking), booking.id)
 
 
 @contextmanager

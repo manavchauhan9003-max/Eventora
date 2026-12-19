@@ -99,3 +99,14 @@ def get_webhook_event_by_provider_id(db: Session, provider_event_id: str) -> Pay
         .where(PaymentWebhookEvent.provider_event_id == provider_event_id)
         .execution_options(populate_existing=True)
     )
+
+def retire_open_orders(db: Session, booking_id: int) -> None:
+    """The booking can no longer produce tickets: mark its open order cancelled.
+
+    Only 'created' orders are touched. 'initiated' ones may be mid-creation, and captured
+    payments hold real money (refunds handle those)."""
+    db.execute(
+        update(Payment)
+        .where(Payment.booking_id == booking_id, Payment.status == PaymentStatus.CREATED)
+        .values(status=PaymentStatus.CANCELLED)
+    )
