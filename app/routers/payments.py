@@ -1,13 +1,13 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-
+from starlette.background import BackgroundTask
 from app.core.config import get_settings
 from app.database.session import DbSession
 from app.dependencies.auth import CustomerUser
 from app.schemas.common import PathId
 from app.schemas.payment import PaymentOrderRead, PaymentVerifyRead, PaymentVerifyRequest
-from app.services import booking_service, payment_gateway, payment_service 
+from app.services import booking_service, payment_gateway, payment_service, refund_service
 from app.services.payment_service import SettleKind
 from fastapi.responses import JSONResponse
 
@@ -92,9 +92,10 @@ def verify_payment(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="The payment provider is unavailable. Please retry.")
 
     if settlement.kind == SettleKind.UNFULFILLED:
-        raise HTTPException(
+        return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Your payment was received but this booking could no longer be confirmed. A refund has been queued.",
+            content={"detail": "Your payment was received but this booking could no longer be confirmed. A refund has been queued."},
+            background=BackgroundTask(refund_service.process_pending_refunds_task),
         )
     response.headers["Cache-Control"] = "no-store"
     return PaymentVerifyRead(

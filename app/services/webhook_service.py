@@ -110,8 +110,10 @@ def _find_refund(db: Session, entity: dict):
     if payment is None:
         return None, None, refund_id
     payment = payment_repository.get_for_update(db, payment.id)  # lock order: payments, then refunds
-    refund = payment_repository.get_refund_by_provider_id(db, refund_id) or (
-        payment_repository.get_pending_refund_for_payment(db, payment.id)
+    refund = (
+        payment_repository.get_refund_by_provider_id(db, refund_id)
+        or payment_repository.get_pending_refund_for_payment(db, payment.id)
+        or payment_repository.get_recoverable_refund_for_payment(db, payment.id)
     )
     return payment, refund, refund_id
 
@@ -129,8 +131,8 @@ def _on_refund_processed(db: Session, payload: dict) -> WebhookEventStatus:
         if refund.provider_refund_id != refund_id:
             raise _Anomaly("A different refund was already recorded")
         return PROCESSED  # idempotent
-    if refund.status == RefundStatus.FAILED:
-        raise _Anomaly("Refund reported processed after being marked failed")  # needs a human
+    if refund.status == RefundStatus.FAILED and payment_repository.has_active_refund(db, payment.id):
+        raise _Anomaly("Refund reported processed after being marked failed")  # possibly refunded twice  # needs a human
     refund.status = RefundStatus.PROCESSED
     refund.provider_refund_id = refund_id
     refund.processed_at = _now()

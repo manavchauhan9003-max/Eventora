@@ -2,7 +2,7 @@ from fastapi import FastAPI
 
 from app.core.config import get_settings
 from app.core.error_handlers import register_error_handlers
-from app.routers import admin, admin_events, auth, categories, events, system, ticket_type, bookings, payments, webhooks
+from app.routers import admin, admin_events, auth, categories, events, system, ticket_type, bookings, payments, webhooks, admin_refunds
 
 settings = get_settings()
 
@@ -25,3 +25,4 @@ app.include_router(ticket_type.router, prefix="/api/v1")
 app.include_router(bookings.router, prefix="/api/v1")
 app.include_router(payments.router, prefix="/api/v1")
 app.include_router(webhooks.router, prefix="/api/v1")
+app.include_router(admin_refunds.router, prefix="/api/v1")

@@ -4,10 +4,10 @@ import logging
 from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-
+from starlette.background import BackgroundTask
 from app.core.config import get_settings
 from app.database.session import SessionLocal
-from app.services import payment_gateway, webhook_service
+from app.services import payment_gateway, webhook_service, refund_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Webhooks"])
@@ -63,4 +63,8 @@ async def razorpay_webhook(request: Request):
     except Exception:  # boundary: Razorpay must get a clean 5xx so it retries
         logger.exception("Webhook processing failed")
         return JSONResponse(status_code=500, content={"detail": "Temporary failure, please retry"})
+    if outcome == "processed":
+        return JSONResponse(
+            content={"status": outcome}, background=BackgroundTask(refund_service.process_pending_refunds_task)
+        )
     return {"status": outcome}

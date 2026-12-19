@@ -428,3 +428,6 @@ All amounts are integer paise (INR only). No endpoint exists yet; they arrive in
 | POST | `/api/v1/payments/verify` | customer | body: Checkout's order id, payment id, signature. 200 confirmed, 202 authorized-not-captured, 400 bad signature, 409 mismatch or unfulfilled (refund queued) |
 
 | POST | `/api/v1/webhooks/razorpay` | public (HMAC signature) | Razorpay events: payment.captured, order.paid, payment.failed, refund.processed, refund.failed. 200 processed/ignored/duplicate/failed, 400 bad signature, 500 retry |
+
+| POST | `/api/v1/bookings/{id}/cancel` | customer | a paid booking is refunded in full until the event starts (409 afterwards) |
+| GET | `/api/v1/admin/refunds` | admin | refunds newest first; `?status=failed` shows ones needing attention |

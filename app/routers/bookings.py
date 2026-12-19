@@ -1,13 +1,13 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Header, HTTPException, Query, Response, status, BackgroundTasks
 
 from app.database.session import DbSession
 from app.schemas.common import PathId
 from app.dependencies.auth import CustomerUser
 from app.schemas.booking import BookingCreate, BookingRead
 from app.schemas.common import Page, PathId 
-from app.services import booking_service, idempotency
+from app.services import booking_service, idempotency, refund_service
 from app.services.booking_service import HoldExpiredError 
 from app.services.booking_status import InvalidBookingTransitionError
 
@@ -96,14 +96,20 @@ def get_booking(booking_id: PathId, customer: CustomerUser, db: DbSession):
     return BookingRead.model_validate(booking)
 
 @router.post("/{booking_id}/cancel", response_model=BookingRead)
-def cancel_booking(booking_id: PathId, customer: CustomerUser, db: DbSession):
-    """Cancel your own pending or confirmed booking and release its tickets."""
+def cancel_booking(booking_id: PathId, customer: CustomerUser, db: DbSession, background_tasks: BackgroundTasks):
+    """Cancel your own booking. A paid booking is refunded in full until its event starts."""
     try:
         booking = booking_service.cancel_booking(db, customer, booking_id)
     except booking_service.BookingNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
     except InvalidBookingTransitionError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except booking_service.CancellationWindowClosedError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The event has already started; this booking can no longer be cancelled",
+        )
+    background_tasks.add_task(refund_service.process_pending_refunds_task)
     return BookingRead.model_validate(booking)
 
 @router.post("/{booking_id}/confirm-free", response_model=BookingRead)

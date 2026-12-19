@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, HTTPException, Query, Response, status, BackgroundTasks
 
 from app.database.session import DbSession
 from app.schemas.common import PathId
@@ -8,7 +8,7 @@ from app.dependencies.auth import OptionalUser, OrganizerOrAdminUser, OrganizerU
 from app.models.event import EventStatus
 from app.schemas.common import Page, PathId,MAX_DB_INT
 from app.schemas.event import EventCreate, EventRead, EventUpdate, PublicEventRead
-from app.services import event_service
+from app.services import event_service, refund_service
 from app.services.event_status import InvalidTransitionError
 from pydantic import AwareDatetime
 
@@ -142,7 +142,7 @@ def submit_event(event_id: PathId, organizer: OrganizerUser, db: DbSession):
 
 
 @router.post("/{event_id}/cancel", response_model=EventRead)
-def cancel_event(event_id: PathId, user: OrganizerOrAdminUser, db: DbSession):
+def cancel_event(event_id: PathId, user: OrganizerOrAdminUser, db: DbSession,background_tasks: BackgroundTasks):
     """Cancel an event: the owning organizer, or any admin."""
     try:
         event = event_service.cancel_event(db, user, event_id)
@@ -150,4 +150,5 @@ def cancel_event(event_id: PathId, user: OrganizerOrAdminUser, db: DbSession):
         raise _not_found()
     except InvalidTransitionError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    background_tasks.add_task(refund_service.process_pending_refunds_task)
     return EventRead.model_validate(event)

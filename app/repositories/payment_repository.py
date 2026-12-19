@@ -1,9 +1,8 @@
-from sqlalchemy import select
 from sqlalchemy.orm import Session
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from app.models.payment import Payment, PaymentStatus, PaymentWebhookEvent, Refund, RefundStatus
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-
+from datetime import datetime, timedelta
 
 _LIVE = (PaymentStatus.INITIATED, PaymentStatus.CREATED)
 
@@ -110,3 +109,78 @@ def retire_open_orders(db: Session, booking_id: int) -> None:
         .where(Payment.booking_id == booking_id, Payment.status == PaymentStatus.CREATED)
         .values(status=PaymentStatus.CANCELLED)
     )
+
+def get_refund_payment_id(db: Session, refund_id: int) -> int | None:
+    return db.scalar(select(Refund.payment_id).where(Refund.id == refund_id))
+
+
+def get_refund_for_update(db: Session, refund_id: int) -> Refund | None:
+    return db.scalar(
+        select(Refund)
+        .where(Refund.id == refund_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+def eligible_refund_ids(db: Session, now: datetime, retry_after: timedelta, limit: int) -> list[int]:
+    """Unsent refunds: brand new, or retryable once the back-off has passed."""
+    return list(
+        db.scalars(
+            select(Refund.id)
+            .where(
+                Refund.status == RefundStatus.PENDING,
+                Refund.provider_refund_id.is_(None),
+                or_(Refund.attempts == 0, Refund.updated_at <= now - retry_after),
+            )
+            .order_by(Refund.id)
+            .limit(limit)
+        )
+    )
+
+
+def get_captured_for_booking(db: Session, booking_id: int) -> Payment | None:
+    return db.scalar(
+        select(Payment)
+        .where(Payment.booking_id == booking_id, Payment.status == PaymentStatus.CAPTURED)
+        .order_by(Payment.id.desc())
+        .limit(1)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+def has_active_refund(db: Session, payment_id: int) -> bool:
+    return (
+        db.scalar(
+            select(Refund.id).where(Refund.payment_id == payment_id, Refund.status != RefundStatus.FAILED).limit(1)
+        )
+        is not None
+    )
+
+
+def get_recoverable_refund_for_payment(db: Session, payment_id: int) -> Refund | None:
+    """A failed refund that never got a provider id: its real outcome may still arrive by webhook."""
+    return db.scalar(
+        select(Refund)
+        .where(
+            Refund.payment_id == payment_id,
+            Refund.status == RefundStatus.FAILED,
+            Refund.provider_refund_id.is_(None),
+        )
+        .order_by(Refund.id.desc())
+        .limit(1)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+def list_refunds(db: Session, status: RefundStatus | None, offset: int, limit: int) -> tuple[list[Refund], int]:
+    from sqlalchemy import func  # local import keeps the module header unchanged
+
+    conditions = [Refund.status == status] if status is not None else []
+    total = db.scalar(select(func.count()).select_from(Refund).where(*conditions)) or 0
+    items = db.scalars(
+        select(Refund).where(*conditions).order_by(Refund.id.desc()).offset(offset).limit(limit)
+    )
+    return list(items), total

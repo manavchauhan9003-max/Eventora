@@ -36,3 +36,20 @@ class PaymentVerifyRead(BaseModel):
     booking_reference: str
     payment_status: PaymentStatus
     booking_status: BookingStatus
+
+from app.models.payment import RefundReason, RefundStatus
+
+
+class RefundRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    payment_id: int
+    amount_paise: int
+    reason: RefundReason
+    status: RefundStatus
+    provider_refund_id: str | None
+    failure_reason: str | None
+    attempts: int
+    created_at: AwareDatetime
+    processed_at: AwareDatetime | None

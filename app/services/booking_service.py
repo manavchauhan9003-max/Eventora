@@ -4,7 +4,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session
 
 from app.core.config import get_settings
-from app.models.event import EventStatus
+from app.models.event import Event, EventStatus
+from app.models.payment import Refund, RefundReason
 from app.models.ticket_type import TicketType
 from app.models.user import User
 from app.repositories import booking_repository, event_repository, ticket_type_repository, payment_repository
@@ -56,6 +57,19 @@ class InsufficientInventoryError(BookingError):
 
 class BookingNotFoundError(Exception):
     """Missing, or belongs to another customer (deliberately the same)."""
+
+class CancellationWindowClosedError(Exception):
+    """A paid booking can only be cancelled until its event starts."""
+
+
+def _queue_refund(db: Session, booking_id: int, reason: RefundReason) -> None:
+    """Called inside the booking's locked transaction, so the refund is atomic with the cancel."""
+    payment = payment_repository.get_captured_for_booking(db, booking_id)
+    if payment is None or payment_repository.has_active_refund(db, payment.id):
+        return  # a free booking, or a refund is already queued
+    payment_repository.add_refund(
+        db, Refund(payment_id=payment.id, amount_paise=payment.amount_paise, reason=reason)
+    )
 
 
 def _now() -> datetime:
@@ -233,7 +247,14 @@ def cancel_booking(db: Session, customer: User, booking_id: int) -> Booking:
     get_customer_booking(db, customer, booking_id)  # 404 unless it is theirs
     now = _now()
     with _locked(db, booking_id) as (booking, ticket_types):
+        was_confirmed = booking.status == BookingStatus.CONFIRMED
+        if was_confirmed:
+            event = db.get(Event, booking.event_id)
+            if event.start_datetime <= now:
+                raise CancellationWindowClosedError
         _apply_transition(booking, BookingStatus.CANCELLED, BookingActor.CUSTOMER, now, ticket_types)
+        if was_confirmed:
+            _queue_refund(db, booking.id, RefundReason.CUSTOMER_CANCEL)
         db.commit()
     return booking
 
@@ -300,7 +321,10 @@ def cancel_bookings_for_event(db: Session, event_id: int, now: datetime) -> int:
     }
     bookings = booking_repository.lock_live_for_event(db, event_id)
     for booking in bookings:
+        was_confirmed = booking.status == BookingStatus.CONFIRMED
         _apply_transition(booking, BookingStatus.CANCELLED, BookingActor.SYSTEM, now, ticket_types)
+        if was_confirmed:
+            _queue_refund(db, booking.id, RefundReason.EVENT_CANCELLED)
     return len(bookings)
 
 def create_booking_idempotent(

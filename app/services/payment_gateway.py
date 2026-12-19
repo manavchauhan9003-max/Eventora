@@ -44,6 +44,11 @@ class GatewayPayment:
     currency: str
     status: str  # e.g. created, authorized, captured, failed, refunded
 
+@dataclass(frozen=True)
+class GatewayRefund:
+    refund_id: str
+    amount_paise: int
+    status: str  # pending, processed or failed
 
 class PaymentGateway(Protocol):
     def create_order(
@@ -51,6 +56,10 @@ class PaymentGateway(Protocol):
     ) -> GatewayOrder: ...
 
     def fetch_payment(self, payment_id: str) -> GatewayPayment: ...
+
+    def create_refund(
+        self, *, payment_id: str, amount_paise: int, receipt: str, notes: dict[str, str]
+    ) -> GatewayRefund: ...
 
 class RazorpayGateway:
     def __init__(
@@ -83,6 +92,8 @@ class RazorpayGateway:
             return original(*args, **kwargs)
 
         session.request = request_with_timeout
+
+    
 
     def create_order(
         self, *, amount_paise: int, receipt: str, notes: dict[str, str]
@@ -139,6 +150,35 @@ class RazorpayGateway:
             currency=data["currency"],
             status=data["status"],
         )
+
+    def create_refund(
+        self, *, payment_id: str, amount_paise: int, receipt: str, notes: dict[str, str]
+    ) -> GatewayRefund:
+        if not payment_id or amount_paise <= 0:
+            raise ValueError("A refund needs a payment id and a positive amount")
+        try:
+            data = self._client.payment.refund(
+                payment_id,
+                {"amount": amount_paise, "speed": "normal", "receipt": receipt, "notes": notes},
+            )
+        except BadRequestError as exc:
+            # Covers "already refunded", "payment not captured", "insufficient balance".
+            logger.error("Razorpay rejected a refund (%s)", type(exc).__name__)
+            raise GatewayRejectedError("Razorpay rejected the refund") from None
+        except Exception as exc:  # network errors, timeouts, 5xx: the outcome is UNKNOWN
+            logger.warning("Razorpay refund call failed (%s)", type(exc).__name__)
+            raise GatewayError("Razorpay is unavailable") from None
+
+        refund_id = data.get("id") if isinstance(data, dict) else None
+        if (
+            not isinstance(refund_id, str)
+            or not refund_id.startswith("rfnd_")
+            or data.get("amount") != amount_paise
+            or not isinstance(data.get("status"), str)
+        ):
+            logger.error("Razorpay returned an unexpected refund response")
+            raise GatewayError("Unexpected response from Razorpay")
+        return GatewayRefund(refund_id=refund_id, amount_paise=amount_paise, status=data["status"])
 
 
 def _signatures_match(expected_hex: str, provided: str | None) -> bool:

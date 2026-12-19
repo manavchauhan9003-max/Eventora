@@ -11,6 +11,8 @@ os.environ["RAZORPAY_KEY_ID"] = "rzp_test_unittests"
 os.environ["RAZORPAY_KEY_SECRET"] = "unit-test-key-secret"
 os.environ["RAZORPAY_WEBHOOK_SECRET"] = "unit-test-webhook-secret"
 
+import requests  # noqa: E402 
+from app.services.payment_gateway import GatewayRefund  # noqa: E402
 from app.services import payment_gateway  # noqa: E402
 from app.services.payment_gateway import GatewayOrder, GatewayRejectedError, GatewayPayment  # noqa: E402
 
@@ -404,7 +406,7 @@ def make_refund(clean_db: None, make_payment: Callable[..., Payment]) -> Callabl
     return _make
 
 class FakeGateway:
-    """Stands in for Razorpay. `.error`/`.fetch_error` simulate outages; `.delay` simulates latency."""
+    """Stands in for Razorpay. Refunds default to 'pending', like a real, still-processing refund."""
 
     def __init__(self) -> None:
         self.orders: list[dict] = []
@@ -412,8 +414,14 @@ class FakeGateway:
         self.fetch_error: Exception | None = None
         self.fetch_calls: list[str] = []
         self.payments: dict[str, GatewayPayment] = {}
+        self.refunds: list[dict] = []
+        self.refund_calls = 0
+        self.refund_error: Exception | None = None
+        self.refund_status = "pending"
+        self.refund_delay = 0.0
         self.delay: float = 0.0
         self._counter = itertools.count(1)
+        self._refund_counter = itertools.count(1)
 
     def create_order(self, *, amount_paise: int, receipt: str, notes: dict[str, str]) -> GatewayOrder:
         if self.delay:
@@ -433,6 +441,25 @@ class FakeGateway:
         if payment_id not in self.payments:
             raise GatewayRejectedError("unknown payment")
         return self.payments[payment_id]
+
+    def create_refund(self, *, payment_id: str, amount_paise: int, receipt: str, notes: dict[str, str]) -> GatewayRefund:
+        self.refund_calls += 1
+        if self.refund_delay:
+            time.sleep(self.refund_delay)
+        if self.refund_error is not None:
+            raise self.refund_error
+        self.refunds.append({"payment_id": payment_id, "amount_paise": amount_paise, "receipt": receipt, "notes": notes})
+        return GatewayRefund(f"rfnd_FAKE{next(self._refund_counter):08d}", amount_paise, self.refund_status)
+
+
+@pytest.fixture(autouse=True)
+def no_real_http_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Razorpay SDK uses `requests`. Block it so no test can ever reach the real API."""
+
+    def blocked(*args, **kwargs):
+        raise AssertionError("A test tried to make a real network call through `requests`")
+
+    monkeypatch.setattr(requests.Session, "request", blocked)
     
 @pytest.fixture
 def fake_gateway(monkeypatch):
