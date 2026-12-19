@@ -144,15 +144,23 @@ def _record_order_failure(db: Session, payment_id: int, reason: str) -> None:
 
 
 def _store_order(db: Session, payment_id: int, order_id: str) -> Payment:
-    payment = payment_repository.get_for_update(db, payment_id)
-    if payment is None or payment.status != PaymentStatus.INITIATED:
-        # Our row was retired (stale cleanup) while Razorpay was answering. The order is orphaned.
-        db.rollback()
-        logger.warning("Payment %s changed while its order was being created", payment_id)
-        raise PaymentInProgressError
-    payment.provider_order_id = order_id
-    payment.status = PaymentStatus.CREATED
-    db.commit()
+    """Phase C. Same lock order as everywhere else: ticket types, booking, then payment."""
+    booking_id = payment_repository.get_booking_id(db, payment_id)
+    with booking_service.locked_booking(db, booking_id) as (booking, _tickets):
+        payment = payment_repository.get_for_update(db, payment_id)
+        if payment is None or payment.status != PaymentStatus.INITIATED:
+            # Our row was retired (stale cleanup) while Razorpay was answering. The order is orphaned.
+            logger.warning("Payment %s changed while its order was being created", payment_id)
+            raise PaymentInProgressError
+
+        payment.provider_order_id = order_id  # always record it: a payment on this order must stay traceable
+        if booking.status != BookingStatus.PENDING:
+            # The booking was cancelled or expired while Razorpay was creating the order.
+            payment.status = PaymentStatus.CANCELLED
+            db.commit()
+            raise BookingNotPayableError(f"This booking is {booking.status.value} and cannot be paid")
+        payment.status = PaymentStatus.CREATED
+        db.commit()
     return payment
 
 class PaymentNotFoundError(Exception):

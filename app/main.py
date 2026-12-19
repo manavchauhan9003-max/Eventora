@@ -10,7 +10,7 @@ app = FastAPI(
     title=settings.app_name,
     description="Event booking and management platform for customers, organizers and administrators.",
     version="0.1.0",
-    debug=settings.debug,
+    debug=settings.debug and settings.environment == "development",
 )
 
 register_error_handlers(app)

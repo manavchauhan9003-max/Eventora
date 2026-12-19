@@ -422,6 +422,7 @@ class FakeGateway:
         self.delay: float = 0.0
         self._counter = itertools.count(1)
         self._refund_counter = itertools.count(1)
+        self.during_create_order = None  # callable run while the request is inside the Razorpay call
 
     def create_order(self, *, amount_paise: int, receipt: str, notes: dict[str, str]) -> GatewayOrder:
         if self.delay:
@@ -429,7 +430,10 @@ class FakeGateway:
         if self.error is not None:
             raise self.error
         self.orders.append({"amount_paise": amount_paise, "receipt": receipt, "notes": notes})
-        return GatewayOrder(order_id=f"order_FAKE{next(self._counter):08d}", amount_paise=amount_paise, currency="INR")
+        order = GatewayOrder(order_id=f"order_FAKE{next(self._counter):08d}", amount_paise=amount_paise, currency="INR")
+        if self.during_create_order is not None:
+            self.during_create_order()  # runs with NO locks held, like a real slow network call
+        return order
 
     def add_payment(self, payment_id: str, order_id: str, amount_paise: int, status: str = "captured", currency: str = "INR") -> None:
         self.payments[payment_id] = GatewayPayment(payment_id, order_id, amount_paise, currency, status)
