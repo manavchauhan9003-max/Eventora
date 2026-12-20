@@ -287,13 +287,13 @@ pip freeze | Out-File -Encoding utf8 requirements.txt
 
 ## Roadmap
 
-1. ~~Phase 1: Project setup & backend architecture~~
-2. Phase 2: Users, authentication (JWT), role-based access control
-3. Phase 3: Events and organizer management, admin approval
-4. Phase 4: Ticket categories and inventory
-5. Phase 5: Bookings with concurrency-safe reservation
-6. Phase 6: Razorpay test-mode payments, webhooks, idempotency
-7. Phase 7: Redis and Celery (emails, QR tickets, booking expiry)
+1. ~~Phase 1: Project setup and backend architecture~~
+2. ~~Phase 2: Users, authentication (JWT), role-based access control~~
+3. ~~Phase 3: Events, organizer management, admin approval~~
+4. ~~Phase 4: Ticket types, inventory and bookings (concurrency-safe)~~
+5. ~~Phase 5: Razorpay test-mode payments, webhooks, idempotency, refunds~~
+6. ~~Phase 6: Digital tickets, QR codes, PDF downloads, QR check-in~~
+7. Phase 7: Redis and Celery (emails, booking expiry, reminders)
 8. Phase 8: Admin and reporting
 9. Phase 9: Hardening (rate limiting, caching, logging)
 10. Phase 10: Docker, CI, full test suite, React integration
@@ -520,3 +520,117 @@ Known gaps: no rate limiting on the scan endpoints (Phase 9); organizer ticket l
 Events that are not yours return 404, not 403. "Expired" is derived from the event's end time, so the status filter,
 the stats and the scanner always agree. Scans of unknown tokens have no event and are not part of any event's history.
 Known gaps: no export (CSV), no per-scanner statistics, no date-range filters on the history.
+
+| `QR_SIGNING_KEY` | Secret used to derive ticket QR tokens, at least 32 chars. Generate: `python -c "import secrets; print(secrets.token_urlsafe(64))"`. **Changing it invalidates every issued QR code.** | **required** |
+
+## Digital tickets and check-in (Phase 6)
+
+### Ticket lifecycle
+
+```
+booking CONFIRMED ──► one ticket per purchased seat (status: valid)
+        │                       │
+        │                       ├── scanned at the gate ──► checked_in
+        │                       └── booking cancelled ────► cancelled
+        └── event end time passes ──► shown as "expired" (derived, never stored)
+```
+
+- Tickets are created inside the same database transaction that confirms the booking
+  (`booking_service._apply_transition`). The three confirmation paths (Razorpay verify,
+  webhook, free confirmation) all pass through that one function, so none can skip it.
+- Issuance is idempotent: the booking state machine, a count guard and
+  `UNIQUE(booking_item_id, sequence_no)` all prevent duplicates, including under retries.
+- If ticket creation fails, the whole confirmation rolls back. A booking is never
+  "confirmed without tickets".
+- Existing confirmed bookings from before Phase 6 are covered by `python -m scripts.backfill_tickets`.
+
+### QR security
+
+| Decision | Reason |
+|---|---|
+| Token = `EVT1.` + base64url(HMAC-SHA256(`QR_SIGNING_KEY`, ticket code)), 48 chars | The ticket code is printed on the ticket, so it cannot be the secret. The key never leaves the server. |
+| Only the SHA-256 hash of the token is stored | A database leak alone cannot forge or replay a ticket. |
+| The token is derived, not random | The QR image and PDF can be regenerated on demand without storing the token. |
+| Constant-time comparison (`hmac.compare_digest`) | No timing side channel. |
+| Token travels in a POST body | Never in URLs, access logs or browser history. |
+| The token and its hash are never in any API response | Enforced by an OpenAPI-schema test. |
+| Rotating `QR_SIGNING_KEY` invalidates every issued QR | Treat it as a deliberate, rare operation. |
+
+### Check-in workflow
+
+1. The organizer's scanner sends the QR payload to `POST /api/v1/tickets/validate` (read-only preview)
+   or `POST /api/v1/tickets/check-in` (admits the ticket).
+2. The server parses the payload, hashes it and looks the ticket up by the unique hash.
+3. The ticket row is locked (`SELECT ... FOR UPDATE`), the checks are repeated under the lock, and the
+   ticket and an audit row in `ticket_scan_logs` are written in one transaction.
+4. If two scanners scan the same ticket at once, exactly one is admitted. The other gets
+   `already_checked_in`. A partial unique index (`UNIQUE(ticket_id) WHERE result = 'checked_in'`)
+   enforces this in the database even if the application code were wrong.
+5. Every refused scan is audited, and malformed garbage is not.
+
+Check-in is allowed any time until the event ends. Organizers act only on their own events, and admins on any.
+"Expired" is derived from the event's end time and never stored, because nothing updates a stored
+value until a scheduler exists (Phase 7).
+
+### Tables
+
+| Table | Purpose |
+|---|---|
+| `tickets` | One row per admission: code, sequence number, QR token hash, status, check-in time and scanner. |
+| `ticket_scan_logs` | Append-only audit of every scan and its result. |
+
+Relationships: `bookings 1—N tickets`, `booking_items 1—N tickets`, `events 1—N tickets`,
+`users 1—N tickets` (customer), `tickets 1—N ticket_scan_logs`. Foreign keys are `RESTRICT`.
+
+### Endpoints
+
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| POST | `/api/v1/tickets/validate` | organizer, admin | Preview a scan without changing anything |
+| POST | `/api/v1/tickets/check-in` | organizer, admin | Admit a ticket (atomic) |
+| GET | `/api/v1/events/{id}/tickets` | event owner, admin | Tickets of an event, filter by `status`, paginated, no buyer data |
+| GET | `/api/v1/events/{id}/check-in-stats` | event owner, admin | Issued, checked in, remaining, per ticket type |
+| GET | `/api/v1/events/{id}/check-ins` | event owner, admin | Scan history, newest first |
+| GET | `/api/v1/admin/tickets/stats` | admin | System-wide ticket and scan totals |
+| `<<FILL>>` | `<<FILL: customer ticket list>>` | customer | The customer's own tickets |
+| `<<FILL>>` | `<<FILL: ticket detail>>` | customer | One ticket |
+| `<<FILL>>` | `<<FILL: ticket PDF>>` | customer | PDF download |
+| `<<FILL>>` | `<<FILL: ticket QR image>>` | customer | QR as PNG |
+
+Scan request body: `{"qr_token": "<scanned text>", "event_id": 12}` (`event_id` is optional and pins the scan
+to one event so a ticket for another event is rejected).
+
+Scan outcomes (error body is `{"detail": {"code": "...", "message": "..."}}`):
+
+| code | HTTP | Meaning |
+|---|---|---|
+| `invalid` | 404 | Not a token we issued |
+| `unauthorized` | 403 | The event belongs to another organizer |
+| `event_mismatch` | 422 | Ticket belongs to a different event than the one pinned |
+| `already_checked_in` | 409 | Already used |
+| `cancelled` | 409 | Booking was cancelled |
+| `expired` | 409 | The event has ended |
+
+### Dependencies added
+
+| Package | Used for |
+|---|---|
+| `qrcode[pil]` (and Pillow) | Rendering the QR PNG |
+| `reportlab` | Building the PDF ticket |
+
+### Testing Phase 6
+
+```powershell
+pytest tests/test_ticket_model.py tests/test_ticket_issuance.py tests/test_ticket_qr.py `
+       tests/test_ticket_schema.py tests/test_ticket_checkin.py tests/test_ticket_reports.py `
+       tests/test_ticket_security.py -v
+```
+
+These tests need PostgreSQL (`eventora_test_db`) and the test settings in `tests/conftest.py`.
+
+### Known limitations
+
+- No rate limiting on the scan endpoints (Phase 9).
+- Scans of unknown tokens are not tied to an event, so they are absent from an event's history.
+- Cancelling a confirmed booking also cancels any checked-in tickets of that booking (allowed only before the event starts).
+- Emails and automatic ticket delivery arrive with Celery (Phase 7).
