@@ -490,3 +490,20 @@ verify, webhook and free confirmation all issue them, and a failure rolls the co
 - `python -m scripts.backfill_tickets` issues tickets for bookings confirmed before Phase 6. Safe to repeat.
 
 Known gaps: no endpoints yet to view tickets (Step 5), QR images and PDFs (Steps 4–5), and check-in (Step 6).
+
+## QR validation and check-in (Phase 6)
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| POST | `/api/v1/tickets/validate` | organizer (own events) or admin | read-only; body `{"qr_token", "event_id"?}` |
+| POST | `/api/v1/tickets/check-in` | organizer (own events) or admin | atomic; one success per ticket |
+
+Outcomes (`detail.code`): `invalid` 404, `unauthorized` 403, `event_mismatch` 422, `already_checked_in` 409,
+`cancelled` 409, `expired` 409. Customers get 403, anonymous callers 401.
+
+Check-in locks the ticket row (`SELECT ... FOR UPDATE`) and writes the ticket change and an audit row
+(`ticket_scan_logs`) in one transaction. A partial unique index guarantees one successful check-in per ticket
+even if the application logic failed. Refused scans are audited; malformed garbage is not.
+"Expired" means the event's end time has passed (or the event is completed); it is derived, never stored.
+The QR token is sent in the request body, never in the URL.
+Known gaps: no rate limiting on the scan endpoints (Phase 9); organizer ticket lists, check-in history and statistics are still to come.

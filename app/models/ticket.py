@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC,datetime
 from enum import StrEnum
 
 from sqlalchemy import (
@@ -28,6 +28,14 @@ class TicketStatus(StrEnum):
     # There is deliberately NO stored "expired" status: nothing marks events as finished
     # until Phase 7 (Celery), so a ticket is "expired" when its event's end time has passed.
     # That is derived at read time (see ticket_service), never written to the database.
+
+class TicketDisplayStatus(StrEnum):
+    """What the API shows: the stored statuses plus 'expired', which is derived, never stored."""
+
+    VALID = "valid"
+    CHECKED_IN = "checked_in"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
 
 
 class ScanResult(StrEnum):
@@ -122,6 +130,42 @@ class Ticket(Base):
     def __repr__(self) -> str:
         # The token hash is deliberately left out of logs.
         return f"<Ticket id={self.id} code={self.ticket_code!r} status={self.status}>"
+    
+    def display_status_at(self, now: datetime) -> TicketDisplayStatus:
+        """A valid ticket whose event has ended is 'expired'. Everything else shows as stored."""
+        if self.status == TicketStatus.VALID and self.event.end_datetime <= now:
+            return TicketDisplayStatus.EXPIRED
+        return TicketDisplayStatus(self.status.value)
+
+    # Read-only helpers so response schemas can read plain names straight off the ticket
+    # (the same trick as BookingItem.ticket_type_name).
+    @property
+    def display_status(self) -> TicketDisplayStatus:
+        return self.display_status_at(datetime.now(UTC))
+
+    @property
+    def booking_reference(self) -> str:
+        return self.booking.reference
+
+    @property
+    def ticket_type_name(self) -> str:
+        return self.ticket_type.name
+
+    @property
+    def event_title(self) -> str:
+        return self.event.title
+
+    @property
+    def event_start_datetime(self) -> datetime:
+        return self.event.start_datetime
+
+    @property
+    def event_end_datetime(self) -> datetime:
+        return self.event.end_datetime
+
+    @property
+    def venue_name(self) -> str:
+        return self.event.venue_name
 
 
 class TicketScanLog(Base):

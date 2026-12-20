@@ -4,7 +4,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.booking import Booking, BookingStatus
-from app.models.ticket import Ticket, TicketStatus
+from app.models.ticket import ScanResult, Ticket, TicketScanLog, TicketStatus
 
 # Everything TicketRead and the PDF need, loaded in the same query (no N+1 lazy loads).
 _LOAD_DETAILS = (joinedload(Ticket.booking), joinedload(Ticket.ticket_type), joinedload(Ticket.event))
@@ -76,3 +76,27 @@ def confirmed_booking_ids_without_tickets(db: Session) -> list[int]:
             .order_by(Booking.id)
         )
     )
+
+def get_by_token_hash(db: Session, token_hash: str, *, for_update: bool = False) -> Ticket | None:
+    """Find a ticket by the SHA-256 of its QR token (a unique index makes this one lookup).
+
+    for_update=True locks THIS ticket row until the transaction ends: a second scanner asking
+    for the same ticket waits here, then sees the first scanner's result."""
+    stmt = (
+        select(Ticket)
+        .where(Ticket.qr_token_hash == token_hash)
+        .options(joinedload(Ticket.event), joinedload(Ticket.ticket_type))
+    )
+    if for_update:
+        # of=Ticket: lock only the ticket (PostgreSQL cannot lock the outer-joined rows).
+        stmt = stmt.with_for_update(of=Ticket).execution_options(populate_existing=True)
+    return db.scalar(stmt)
+
+
+def add_scan_log(
+    db: Session, *, ticket_id: int | None, event_id: int | None, scanned_by_id: int, result: ScanResult
+) -> TicketScanLog:
+    log = TicketScanLog(ticket_id=ticket_id, event_id=event_id, scanned_by_id=scanned_by_id, result=result)
+    db.add(log)
+    db.flush()  # runs the INSERT now, so the partial unique index is checked here
+    return log

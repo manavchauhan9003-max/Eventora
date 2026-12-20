@@ -1,7 +1,7 @@
 from enum import StrEnum
-
-from pydantic import AwareDatetime, BaseModel
-
+from pydantic import AwareDatetime, BaseModel,  ConfigDict, Field
+from typing import Literal
+from app.schemas.common import MAX_DB_INT
 
 class TicketDisplayStatus(StrEnum):
     """What clients see. Superset of the stored TicketStatus: adds the derived `expired`."""
@@ -36,4 +36,24 @@ class TicketRead(BaseModel):
     ticket_type_name: str
     event: TicketEventSummary
     issued_at: AwareDatetime
+    checked_in_at: AwareDatetime | None
+
+class TicketScanRequest(BaseModel):
+    """What the scanner sends. The token travels in the BODY so it never lands in URLs or access logs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    qr_token: str = Field(min_length=1, max_length=200)  # generous: the shape check happens in the service
+    event_id: int | None = Field(default=None, gt=0, le=MAX_DB_INT)  # pin the scanner to one event
+
+
+class TicketScanRead(BaseModel):
+    """What the gate staff see. No customer name or email, no token, no hash."""
+
+    result: Literal["valid", "checked_in"]
+    ticket_code: str
+    ticket_type_name: str
+    event_id: int
+    event_title: str
+    status: TicketDisplayStatus
     checked_in_at: AwareDatetime | None
