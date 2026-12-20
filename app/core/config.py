@@ -60,6 +60,11 @@ class Settings(BaseSettings):
     razorpay_timeout_seconds: float = Field(default=10.0, ge=1, le=60)
     payment_window_minutes: int = Field(default=15, ge=1, le=120)
 
+    # Browser origins allowed to call the API, comma-separated. Empty = CORS disabled.
+    cors_origins: str = ""
+
+
+
     @field_validator("secret_key")
     @classmethod
     def _secret_key_long_enough(cls, value: SecretStr) -> SecretStr:
@@ -111,6 +116,24 @@ class Settings(BaseSettings):
     @property
     def razorpay_enabled(self) -> bool:
         return self.razorpay_key_id is not None and self.razorpay_key_secret is not None
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _cors_origins_are_explicit(cls, value: str) -> str:
+        for origin in (part.strip() for part in value.split(",") if part.strip()):
+            if origin == "*" or not origin.startswith(("http://", "https://")):
+                raise ValueError("CORS_ORIGINS must be explicit http(s) origins, never '*'")
+        return value
+
+    @model_validator(mode="after")
+    def _cors_must_be_https_in_production(self) -> "Settings":
+        if self.environment == "production" and any(o.startswith("http://") for o in self.cors_origin_list):
+            raise ValueError("CORS_ORIGINS must use https in production")
+        return self
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [part.strip().rstrip("/") for part in self.cors_origins.split(",") if part.strip()]
 
 
 @lru_cache

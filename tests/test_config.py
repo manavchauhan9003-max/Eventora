@@ -9,7 +9,7 @@ OPTIONAL_ENV_VARS = (
     "BOOKING_HOLD_MINUTES", "BOOKING_MAX_ITEMS", "BOOKING_MAX_QUANTITY_PER_ITEM",
     "REDIS_ENABLED", "REDIS_HOST", "REDIS_PORT", "REDIS_DB", "REDIS_PASSWORD",
     "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET",
-    "RAZORPAY_TIMEOUT_SECONDS", "PAYMENT_WINDOW_MINUTES",
+    "RAZORPAY_TIMEOUT_SECONDS", "PAYMENT_WINDOW_MINUTES","CORS_ORIGINS",
 )
 VALID_SECRET = "k" * 40
 
@@ -206,3 +206,30 @@ def test_razorpay_secrets_are_masked_and_never_in_error_text() -> None:
 def test_payment_bounds_are_enforced(field, value) -> None:
     with pytest.raises(ValidationError):
         make_settings(**{field: value})
+
+def test_cors_is_disabled_by_default() -> None:
+    assert make_settings().cors_origin_list == []
+
+
+def test_cors_origins_are_parsed_and_trimmed() -> None:
+    settings = make_settings(cors_origins=" http://127.0.0.1:5500/ , https://app.example.com ")
+
+    assert settings.cors_origin_list == ["http://127.0.0.1:5500", "https://app.example.com"]
+
+
+@pytest.mark.parametrize("value", ["*", "http://a.com,*", "ftp://a.com", "a.com", "javascript:alert(1)"])
+def test_unsafe_cors_origins_are_rejected(value: str) -> None:
+    with pytest.raises(ValidationError):
+        make_settings(cors_origins=value)
+
+
+def test_production_cors_must_use_https() -> None:
+    with pytest.raises(ValidationError):
+        make_settings(
+            environment="production", cors_origins="http://app.example.com",
+            razorpay_key_id="rzp_live_abc", razorpay_key_secret="s", razorpay_webhook_secret="w",
+        )
+    make_settings(
+        environment="production", cors_origins="https://app.example.com",
+        razorpay_key_id="rzp_live_abc", razorpay_key_secret="s", razorpay_webhook_secret="w",
+    )

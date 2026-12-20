@@ -430,4 +430,35 @@ All amounts are integer paise (INR only). No endpoint exists yet; they arrive in
 | POST | `/api/v1/webhooks/razorpay` | public (HMAC signature) | Razorpay events: payment.captured, order.paid, payment.failed, refund.processed, refund.failed. 200 processed/ignored/duplicate/failed, 400 bad signature, 500 retry |
 
 | POST | `/api/v1/bookings/{id}/cancel` | customer | a paid booking is refunded in full until the event starts (409 afterwards) |
-| GET | `/api/v1/admin/refunds` | admin | refunds newest first; `?status=failed` shows ones needing attention |
+| GET | `/api/v1/admin/refunds` | admin | refunds newest first; `?status=failed` shows ones needing attention |## Payments (Phase 5, Razorpay test mode)
+
+Flow: `POST /bookings` holds tickets → `POST /bookings/{id}/payments` creates the order → Razorpay Checkout in
+the browser → `POST /payments/verify` and the Razorpay webhook both settle the payment (idempotently).
+The server alone decides a booking is paid: signature **and** the provider's own record must agree.
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| POST | `/api/v1/bookings/{id}/payments` | customer | no body; amount from the booking; 201 new, 200 replay |
+| POST | `/api/v1/bookings/{id}/confirm-free` | customer | only when the total is 0 |
+| POST | `/api/v1/payments/verify` | customer | order id, payment id, signature from Checkout |
+| POST | `/api/v1/webhooks/razorpay` | public (HMAC) | payment.captured, order.paid, payment.failed, refund.processed, refund.failed |
+| POST | `/api/v1/bookings/{id}/cancel` | customer | a paid booking is refunded in full until the event starts |
+| GET | `/api/v1/admin/refunds` | admin | `?status=failed` shows refunds needing attention |
+
+Configuration: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `RAZORPAY_TIMEOUT_SECONDS`,
+`PAYMENT_WINDOW_MINUTES`, `CORS_ORIGINS` (see the configuration table). Key prefixes are enforced:
+`rzp_test_` outside production, `rzp_live_` in production.
+
+Operations:
+```powershell
+python -m scripts.check_razorpay       # one Rs 1 test-mode order, no payment
+python -m scripts.process_refunds      # send queued refunds (Celery will schedule this later)
+python -m scripts.send_test_webhook --event payment.captured --order-id order_X --amount 20000
+python -m scripts.check_inventory      # counters vs bookings
+```
+Manual testing: serve `docs/checkout-test` with `python -m http.server 5500 --bind 127.0.0.1 --directory docs\checkout-test`
+and set `CORS_ORIGINS=http://127.0.0.1:5500`. Tests never reach the network: the `requests` library is blocked
+and Razorpay is replaced by a fake.
+
+Known limitations: INR only; full refunds only; accounts must use automatic capture; background refund
+processing is not durable without a scheduler; payments are not rate limited; no email receipts or tickets.

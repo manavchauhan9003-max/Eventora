@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from app.core.config import get_settings
 from app.core.error_handlers import register_error_handlers
 from app.routers import admin, admin_events, auth, categories, events, system, ticket_type, bookings, payments, webhooks, admin_refunds
+from app.core.cors import configure_cors
 
 settings = get_settings()
 
@@ -14,6 +15,7 @@ app = FastAPI(
 )
 
 register_error_handlers(app)
+configure_cors(app, settings.cors_origin_list)
 
 app.include_router(system.router)
 app.include_router(auth.router, prefix="/api/v1")

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Eventora payment test page</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+    label { display: block; margin: .5rem 0; }
+    input { width: 100%; padding: .4rem; box-sizing: border-box; }
+    button { padding: .5rem 1rem; margin: .5rem .5rem 0 0; cursor: pointer; }
+    pre { background: #111; color: #9f9; padding: 1rem; white-space: pre-wrap; word-break: break-word; min-height: 8rem; }
+    .warn { background: #fff3cd; color: #533f03; padding: .6rem; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>Eventora payment test page</h1>
+  <p class="warn"><strong>TEST MODE ONLY.</strong> A local testing tool. Use Razorpay <em>test</em> keys and never deploy this page.</p>
+
+  <label>API base URL <input id="apiBase" value="http://127.0.0.1:8000"></label>
+  <label>Customer email <input id="email" autocomplete="username"></label>
+  <label>Password <input id="password" type="password" autocomplete="current-password"></label>
+  <button id="login">1. Log in</button>
+
+  <label>Booking ID <input id="bookingId" inputmode="numeric"></label>
+  <button id="createOrder">2. Create order</button>
+  <button id="pay">3. Pay with Razorpay</button>
+  <button id="checkBooking">Check booking</button>
+
+  <h2>Log</h2>
+  <pre id="log"></pre>
+
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const state = { token: null, order: null };
+
+    function log(message, data) {
+      $("log").textContent += (data === undefined ? message : message + "\n" + JSON.stringify(data, null, 2)) + "\n\n";
+    }
+
+    async function api(path, options = {}) {
+      const headers = { ...(options.headers || {}) };
+      if (state.token) headers["Authorization"] = "Bearer " + state.token;
+      const base = $("apiBase").value.replace(/\/$/, "");
+      const response = await fetch(base + "/api/v1" + path, { ...options, headers });
+      let body = null;
+      try { body = await response.json(); } catch (_) { /* e.g. a 204 */ }
+      log((options.method || "GET") + " " + path + " -> " + response.status, body);
+      return { status: response.status, body };
+    }
+
+    $("login").onclick = async () => {
+      const form = new URLSearchParams({ username: $("email").value, password: $("password").value });
+      const result = await api("/auth/login", { method: "POST", body: form });
+      if (result.status === 200) {
+        state.token = result.body.access_token;  // memory only: gone when you reload the page
+        $("password").value = "";
+        log("Logged in.");
+      }
+    };
+
+    $("createOrder").onclick = async () => {
+      const result = await api("/bookings/" + encodeURIComponent($("bookingId").value) + "/payments", { method: "POST" });
+      if (result.status === 200 || result.status === 201) {
+        state.order = result.body;
+        log("Order ready. Click 'Pay with Razorpay'.");
+      }
+    };
+
+    $("pay").onclick = () => {  // rzp.open() must run directly inside a click
+      const order = state.order;
+      if (!order) { log("Create an order first."); return; }
+      const rzp = new Razorpay({
+        key: order.razorpay_key_id,
+        amount: order.amount_paise,
+        currency: order.currency,
+        name: "Eventora (TEST)",
+        description: "Booking " + order.booking_reference,
+        order_id: order.razorpay_order_id,
+        handler: async (response) => {
+          log("Checkout says success. The server must confirm it...");
+          await api("/payments/verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+            }),
+          });
+        },
+        modal: { ondismiss: () => log("Checkout closed without paying.") },
+      });
+      rzp.on("payment.failed", (response) => log("Payment failed", {
+        code: response.error.code, description: response.error.description,
+        source: response.error.source, step: response.error.step,
+      }));
+      rzp.open();
+    };
+
+    $("checkBooking").onclick = () => api("/bookings/" + encodeURIComponent($("bookingId").value));
+  </script>
+</body>
+</html>
