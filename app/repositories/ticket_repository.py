@@ -1,10 +1,13 @@
 from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.booking import Booking, BookingStatus
+from app.models.event import Event, EventStatus
 from app.models.ticket import ScanResult, Ticket, TicketScanLog, TicketStatus
+from app.models.ticket_type import TicketType
+from app.models.user import User
 
 # Everything TicketRead and the PDF need, loaded in the same query (no N+1 lazy loads).
 _LOAD_DETAILS = (joinedload(Ticket.booking), joinedload(Ticket.ticket_type), joinedload(Ticket.event))
@@ -100,3 +103,75 @@ def add_scan_log(
     db.add(log)
     db.flush()  # runs the INSERT now, so the partial unique index is checked here
     return log
+
+def list_for_event(
+    db: Session, event_id: int, *, stored_status: TicketStatus | None, offset: int, limit: int
+) -> tuple[list[Ticket], int]:
+    conditions = [Ticket.event_id == event_id]
+    if stored_status is not None:
+        conditions.append(Ticket.status == stored_status)
+    total = db.scalar(select(func.count()).select_from(Ticket).where(*conditions)) or 0
+    items = db.scalars(
+        select(Ticket)
+        .where(*conditions)
+        .options(joinedload(Ticket.ticket_type), joinedload(Ticket.event))  # no N+1 when the schema reads them
+        .order_by(Ticket.id)  # stable pages
+        .offset(offset)
+        .limit(limit)
+    )
+    return list(items), total
+
+
+def counts_by_type_and_status(db: Session, event_id: int) -> list[tuple[int, str, TicketStatus, int]]:
+    """(ticket_type_id, type name, stored status, how many) for one event. One grouped query."""
+    rows = db.execute(
+        select(Ticket.ticket_type_id, TicketType.name, Ticket.status, func.count())
+        .join(TicketType, TicketType.id == Ticket.ticket_type_id)
+        .where(Ticket.event_id == event_id)
+        .group_by(Ticket.ticket_type_id, TicketType.name, Ticket.status)
+        .order_by(Ticket.ticket_type_id)
+    )
+    return [(row[0], row[1], row[2], row[3]) for row in rows]
+
+
+def list_scans_for_event(
+    db: Session, event_id: int, *, offset: int, limit: int
+) -> tuple[list[tuple[TicketScanLog, str | None, str]], int]:
+    """Scan history, newest first, with the ticket code and the scanner's name.
+
+    Scans of unknown tokens have no event, so they never appear in an event's history."""
+    total = db.scalar(
+        select(func.count()).select_from(TicketScanLog).where(TicketScanLog.event_id == event_id)
+    ) or 0
+    rows = db.execute(
+        select(TicketScanLog, Ticket.ticket_code, User.full_name)
+        .outerjoin(Ticket, Ticket.id == TicketScanLog.ticket_id)
+        .join(User, User.id == TicketScanLog.scanned_by_id)
+        .where(TicketScanLog.event_id == event_id)
+        .order_by(TicketScanLog.scanned_at.desc(), TicketScanLog.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return [(row[0], row[1], row[2]) for row in rows], total
+
+
+def global_ticket_counts(db: Session, now: datetime) -> dict[str, int]:
+    """System-wide totals. 'expired' = valid tickets whose event has ended (derived, as everywhere)."""
+    ended = or_(Event.end_datetime <= now, Event.status == EventStatus.COMPLETED)
+    row = db.execute(
+        select(
+            func.count().label("total"),
+            func.count().filter(Ticket.status == TicketStatus.VALID, ~ended).label("valid"),
+            func.count().filter(Ticket.status == TicketStatus.VALID, ended).label("expired"),
+            func.count().filter(Ticket.status == TicketStatus.CHECKED_IN).label("checked_in"),
+            func.count().filter(Ticket.status == TicketStatus.CANCELLED).label("cancelled"),
+        )
+        .select_from(Ticket)
+        .join(Event, Event.id == Ticket.event_id)
+    ).one()
+    return dict(row._mapping)
+
+
+def global_scan_counts(db: Session) -> dict[str, int]:
+    rows = db.execute(select(TicketScanLog.result, func.count()).group_by(TicketScanLog.result))
+    return {row[0].value: row[1] for row in rows}

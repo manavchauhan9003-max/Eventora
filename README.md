@@ -507,3 +507,16 @@ even if the application logic failed. Refused scans are audited; malformed garba
 "Expired" means the event's end time has passed (or the event is completed); it is derived, never stored.
 The QR token is sent in the request body, never in the URL.
 Known gaps: no rate limiting on the scan endpoints (Phase 9); organizer ticket lists, check-in history and statistics are still to come.
+
+### Organizer views (Phase 6)
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/api/v1/events/{id}/tickets` | event owner or admin | `status` (valid, checked_in, cancelled, expired), `page`, `page_size`; no buyer information |
+| GET | `/api/v1/events/{id}/check-in-stats` | event owner or admin | totals, attendance rate, per ticket type |
+| GET | `/api/v1/events/{id}/check-ins` | event owner or admin | scan history, newest first (successful and refused) |
+| GET | `/api/v1/admin/tickets/stats` | admin | system-wide totals and scans by result |
+
+Events that are not yours return 404, not 403. "Expired" is derived from the event's end time, so the status filter,
+the stats and the scanner always agree. Scans of unknown tokens have no event and are not part of any event's history.
+Known gaps: no export (CSV), no per-scanner statistics, no date-range filters on the history.

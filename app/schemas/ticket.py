@@ -2,6 +2,7 @@ from enum import StrEnum
 from pydantic import AwareDatetime, BaseModel,  ConfigDict, Field
 from typing import Literal
 from app.schemas.common import MAX_DB_INT
+from app.models.ticket import ScanResult, TicketDisplayStatus
 
 class TicketDisplayStatus(StrEnum):
     """What clients see. Superset of the stored TicketStatus: adds the derived `expired`."""
@@ -57,3 +58,54 @@ class TicketScanRead(BaseModel):
     event_title: str
     status: TicketDisplayStatus
     checked_in_at: AwareDatetime | None
+
+class OrganizerTicketRead(BaseModel):
+    """One ticket as an organizer sees it: enough to run the event, nothing about the buyer."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    ticket_code: str
+    sequence_no: int
+    status: TicketDisplayStatus = Field(validation_alias="display_status")
+    ticket_type_id: int
+    ticket_type_name: str
+    issued_at: AwareDatetime
+    checked_in_at: AwareDatetime | None
+
+
+class TicketTypeStatsRead(BaseModel):
+    ticket_type_id: int
+    ticket_type_name: str
+    issued: int
+    checked_in: int
+
+
+class CheckInStatsRead(BaseModel):
+    event_id: int
+    total_tickets: int
+    valid: int
+    checked_in: int
+    cancelled: int
+    expired: int
+    attendance_rate: float  # checked_in / (total - cancelled), 0.0 when nothing is admissible
+    by_ticket_type: list[TicketTypeStatsRead]
+
+
+class ScanLogRead(BaseModel):
+    id: int
+    ticket_id: int | None
+    ticket_code: str | None
+    result: ScanResult
+    scanned_by_id: int
+    scanned_by_name: str
+    scanned_at: AwareDatetime
+
+
+class AdminTicketStatsRead(BaseModel):
+    total_tickets: int
+    valid: int
+    checked_in: int
+    cancelled: int
+    expired: int
+    scans_by_result: dict[str, int]
