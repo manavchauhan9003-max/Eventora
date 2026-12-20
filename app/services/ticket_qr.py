@@ -65,3 +65,12 @@ def render_qr_png(token: str, *, box_size: int = 10, border: int = 4) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
+
+def ticket_qr_png(ticket_code: str) -> bytes:
+    """QR image for one ticket. The token is rebuilt from the printed code, so nothing secret is stored."""
+    return render_qr_png(derive_qr_token(ticket_code))
+
+
+def tokens_match(stored_hash: str, token: str) -> bool:
+    """Same check as token_matches_hash, with the stored hash first (the original Step 4 argument order)."""
+    return token_matches_hash(token, stored_hash)
