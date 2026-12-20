@@ -10,6 +10,7 @@ os.environ["REDIS_ENABLED"] = "true"  # idempotency tests need it; they use Redi
 os.environ["RAZORPAY_KEY_ID"] = "rzp_test_unittests"
 os.environ["RAZORPAY_KEY_SECRET"] = "unit-test-key-secret"
 os.environ["RAZORPAY_WEBHOOK_SECRET"] = "unit-test-webhook-secret"
+os.environ["QR_SIGNING_KEY"] = "unit-test-qr-signing-key-0123456789abcdef"
 
 import requests  # noqa: E402 
 from app.services.payment_gateway import GatewayRefund  # noqa: E402

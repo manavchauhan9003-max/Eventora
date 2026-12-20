@@ -3,7 +3,7 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 
-REQUIRED_ENV_VARS = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "SECRET_KEY")
+REQUIRED_ENV_VARS = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "SECRET_KEY","QR_SIGNING_KEY")
 OPTIONAL_ENV_VARS = (
     "ACCESS_TOKEN_EXPIRE_MINUTES", "JWT_ISSUER", "JWT_ALGORITHM", "ENVIRONMENT",
     "BOOKING_HOLD_MINUTES", "BOOKING_MAX_ITEMS", "BOOKING_MAX_QUANTITY_PER_ITEM",
@@ -12,6 +12,7 @@ OPTIONAL_ENV_VARS = (
     "RAZORPAY_TIMEOUT_SECONDS", "PAYMENT_WINDOW_MINUTES","CORS_ORIGINS",
 )
 VALID_SECRET = "k" * 40
+VALID_QR_KEY = "q" * 40
 
 
 @pytest.fixture(autouse=True)
@@ -27,6 +28,7 @@ def make_settings(**overrides) -> Settings:
         "postgres_password": "secret",
         "postgres_db": "test_db",
         "secret_key": VALID_SECRET,
+        "qr_signing_key": VALID_QR_KEY,
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)
@@ -48,7 +50,7 @@ def test_missing_required_fields_raise_validation_error() -> None:
         Settings(_env_file=None)
 
     missing = {error["loc"][0] for error in exc_info.value.errors()}
-    assert missing == {"postgres_user", "postgres_password", "postgres_db", "secret_key"}
+    assert missing == {"postgres_user", "postgres_password", "postgres_db", "secret_key","qr_signing_key"}
 
 
 def test_invalid_environment_is_rejected() -> None:
@@ -233,3 +235,7 @@ def test_production_cors_must_use_https() -> None:
         environment="production", cors_origins="https://app.example.com",
         razorpay_key_id="rzp_live_abc", razorpay_key_secret="s", razorpay_webhook_secret="w",
     )
+
+def test_short_qr_signing_key_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        make_settings(qr_signing_key="too-short")

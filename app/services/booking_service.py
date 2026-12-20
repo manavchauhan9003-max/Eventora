@@ -23,7 +23,7 @@ from app.services.booking_status import (
     InvalidBookingTransitionError,
 )
 
-from app.services import idempotency
+from app.services import idempotency, ticket_service
 
 _REFERENCE_ATTEMPTS = 3
 
@@ -209,14 +209,21 @@ def _apply_transition(
     ticket_types: dict[int, TicketType],
 ) -> None:
     """The ONE place status and inventory change together. The caller holds the locks."""
-    ensure_transition(booking.status, target, actor)  # raises if this move is not allowed
-    d_reserved, d_sold = inventory_effect(booking.status, target)
+    previous = booking.status
+    ensure_transition(previous, target, actor)  # raises if this move is not allowed
+    d_reserved, d_sold = inventory_effect(previous, target)
     for item in booking.items:
         ticket_type = ticket_types[item.ticket_type_id]
         ticket_type.quantity_reserved += d_reserved * item.quantity
         ticket_type.quantity_sold += d_sold * item.quantity
     booking.status = target
     setattr(booking, _TIMESTAMP_FIELD[target], now)
+    # Tickets follow the booking inside this same transaction: if issuing fails, the confirmation
+    # rolls back with it, so a confirmed booking can never exist without its tickets.
+    if target == BookingStatus.CONFIRMED:
+        ticket_service.issue_for_booking(object_session(booking), booking)
+    elif target == BookingStatus.CANCELLED and previous == BookingStatus.CONFIRMED:
+        ticket_service.cancel_for_booking(object_session(booking), booking.id, now)
     if target in (BookingStatus.CANCELLED, BookingStatus.EXPIRED):
         # No tickets will come from this booking: retire its open payment order too.
         payment_repository.retire_open_orders(object_session(booking), booking.id)

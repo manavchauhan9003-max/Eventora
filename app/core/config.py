@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = Field(default=15, ge=1, le=1440)
     refresh_token_expire_days: int = Field(default=7, ge=1, le=90)
 
+    # Tickets: signs the per-ticket QR tokens (HMAC). Separate from SECRET_KEY so each can rotate alone.
+    qr_signing_key: SecretStr
+
     # Booking engine
     booking_hold_minutes: int = Field(default=15, ge=1, le=120)
     booking_max_items: int = Field(default=5, ge=1, le=20)
@@ -71,6 +74,15 @@ class Settings(BaseSettings):
         if len(value.get_secret_value()) < MIN_SECRET_KEY_LENGTH:
             raise ValueError(
                 f"SECRET_KEY must be at least {MIN_SECRET_KEY_LENGTH} characters"
+            )
+        return value
+    
+    @field_validator("qr_signing_key")
+    @classmethod
+    def _qr_signing_key_long_enough(cls, value: SecretStr) -> SecretStr:
+        if len(value.get_secret_value()) < MIN_SECRET_KEY_LENGTH:
+            raise ValueError(
+                f"QR_SIGNING_KEY must be at least {MIN_SECRET_KEY_LENGTH} characters"
             )
         return value
 

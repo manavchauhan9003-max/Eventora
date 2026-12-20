@@ -475,3 +475,18 @@ Guarantees enforced by the database: one ticket per `(booking_item_id, sequence_
 (partial unique index), `checked_in` requires time and scanner, `cancelled` requires a timestamp.
 Relationships: booking 1—N tickets, booking item 1—N tickets, ticket type 1—N tickets, event 1—N tickets.
 Known gaps: tickets are not issued yet (Step 3); no holder names (the booking flow does not collect them).
+
+## Ticket issuance (Phase 6)
+
+Tickets are created inside the booking's confirmation transaction (`booking_service._apply_transition`), so
+verify, webhook and free confirmation all issue them, and a failure rolls the confirmation back.
+
+- One `Ticket` per purchased seat, with its own `ticket_code` and QR token. Quantity 3 gives 3 tickets.
+- Pending, failed, cancelled and late-paid bookings never get tickets.
+- Confirmed booking cancelled (by the customer or because the event was cancelled) gives all its tickets `cancelled`.
+- Idempotent: a repeat verify or webhook issues nothing new. `UNIQUE(booking_item_id, sequence_no)` is the backstop.
+- QR token = `HMAC-SHA256(QR_SIGNING_KEY, ticket_code)`. Only its SHA-256 hash is stored. **Changing `QR_SIGNING_KEY`
+  invalidates every QR code already issued**, so treat it like a database password.
+- `python -m scripts.backfill_tickets` issues tickets for bookings confirmed before Phase 6. Safe to repeat.
+
+Known gaps: no endpoints yet to view tickets (Step 5), QR images and PDFs (Steps 4–5), and check-in (Step 6).
