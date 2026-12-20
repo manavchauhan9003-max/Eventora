@@ -73,9 +73,10 @@ def clean_db(migrated_database: None) -> None:
     with engine.begin() as connection:
         connection.execute(
             text(
-    "TRUNCATE users, refresh_sessions, categories, events, ticket_types, "
-    "bookings, booking_items, payments, refunds, payment_webhook_events RESTART IDENTITY CASCADE"
-            )
+        "TRUNCATE users, refresh_sessions, categories, events, ticket_types, "
+        "bookings, booking_items, payments, refunds, payment_webhook_events, "
+        "tickets, ticket_scan_logs RESTART IDENTITY CASCADE"
+        )
         )
 
 
@@ -487,3 +488,36 @@ def fake_gateway(monkeypatch):
     )
 
     return gateway
+
+@pytest.fixture
+def make_ticket(clean_db: None, make_booking: Callable[..., Booking]) -> Callable[..., "Ticket"]:
+    """Insert one ticket row directly (no services involved). Builds a confirmed booking
+    unless one is passed. The token hash is derived from `token` so tests can reuse it."""
+    import hashlib
+
+    from app.models.ticket import Ticket, TicketStatus
+
+    counter = itertools.count(1)
+
+    def _make(booking: Booking | None = None, token: str | None = None, **overrides: object) -> Ticket:
+        n = next(counter)
+        booking = booking or make_booking(status=BookingStatus.CONFIRMED)
+        item = booking.items[0]
+        values: dict[str, object] = {
+            "booking_id": booking.id,
+            "booking_item_id": item.id,
+            "ticket_type_id": item.ticket_type_id,
+            "event_id": booking.event_id,
+            "customer_id": booking.customer_id,
+            "ticket_code": f"TKT-TEST{n:06d}",
+            "sequence_no": n,
+            "qr_token_hash": hashlib.sha256((token or f"test-token-{n}").encode()).hexdigest(),
+        }
+        values.update(overrides)
+        with SessionLocal() as db:
+            ticket = Ticket(**values)
+            db.add(ticket)
+            db.commit()
+            return ticket
+
+    return _make

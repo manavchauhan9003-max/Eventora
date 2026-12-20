@@ -462,3 +462,16 @@ and Razorpay is replaced by a fake.
 
 Known limitations: INR only; full refunds only; accounts must use automatic capture; background refund
 processing is not durable without a scheduler; payments are not rate limited; no email receipts or tickets.
+
+## Tickets data model (Phase 6)
+
+| Table | Purpose |
+|---|---|
+| `tickets` | One row per admission. `ticket_code` is the human-readable code, `qr_token_hash` is the SHA-256 of the QR token (the raw token is never stored). |
+| `ticket_scan_logs` | Append-only audit of check-in attempts, successful or not. |
+
+Statuses: `valid`, `checked_in`, `cancelled`. "Expired" is derived (event end time has passed), never stored.
+Guarantees enforced by the database: one ticket per `(booking_item_id, sequence_no)`, one successful check-in per ticket
+(partial unique index), `checked_in` requires time and scanner, `cancelled` requires a timestamp.
+Relationships: booking 1—N tickets, booking item 1—N tickets, ticket type 1—N tickets, event 1—N tickets.
+Known gaps: tickets are not issued yet (Step 3); no holder names (the booking flow does not collect them).
