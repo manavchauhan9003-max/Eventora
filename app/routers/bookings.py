@@ -10,7 +10,9 @@ from app.schemas.common import Page, PathId
 from app.services import booking_service, idempotency, refund_service
 from app.services.booking_service import HoldExpiredError 
 from app.services.booking_status import InvalidBookingTransitionError
-
+from app.services import ticket_service
+from app.utils.http import pdf_attachment
+from datetime import UTC, datetime
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
 
 
@@ -94,6 +96,26 @@ def get_booking(booking_id: PathId, customer: CustomerUser, db: DbSession):
     except booking_service.BookingNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
     return BookingRead.model_validate(booking)
+
+
+@router.get(
+    "/{booking_id}/tickets/download",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+def download_booking_tickets(booking_id: PathId, customer: CustomerUser, db: DbSession):
+    """Every usable ticket of your booking in one PDF (one page per ticket)."""
+    try:
+        document = ticket_service.render_booking_pdf(db, customer, booking_id, datetime.now(UTC))
+    except ticket_service.TicketNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+    except ticket_service.TicketNotDownloadableError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This booking has no downloadable tickets (it is unpaid, cancelled or expired)",
+        )
+    return pdf_attachment(document.content, document.filename)
+
 
 @router.post("/{booking_id}/cancel", response_model=BookingRead)
 def cancel_booking(booking_id: PathId, customer: CustomerUser, db: DbSession, background_tasks: BackgroundTasks):

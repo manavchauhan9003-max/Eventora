@@ -1,11 +1,13 @@
 from datetime import datetime
 
 from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.models.booking import Booking, BookingStatus
 from app.models.ticket import Ticket, TicketStatus
 
+# Everything TicketRead and the PDF need, loaded in the same query (no N+1 lazy loads).
+_LOAD_DETAILS = (joinedload(Ticket.booking), joinedload(Ticket.ticket_type), joinedload(Ticket.event))
 
 def add_many(db: Session, tickets: list[Ticket]) -> list[Ticket]:
     db.add_all(tickets)
@@ -19,8 +21,36 @@ def count_for_booking(db: Session, booking_id: int) -> int:
 
 def list_for_booking(db: Session, booking_id: int) -> list[Ticket]:
     return list(
-        db.scalars(select(Ticket).where(Ticket.booking_id == booking_id).order_by(Ticket.booking_item_id, Ticket.sequence_no))
+        db.scalars(
+            select(Ticket)
+            .where(Ticket.booking_id == booking_id)
+            .options(*_LOAD_DETAILS)
+            .order_by(Ticket.booking_item_id, Ticket.sequence_no)
+        )
     )
+
+
+def get_by_id(db: Session, ticket_id: int) -> Ticket | None:
+    return db.scalar(select(Ticket).where(Ticket.id == ticket_id).options(*_LOAD_DETAILS))
+
+
+def list_for_customer(
+    db: Session, customer_id: int, offset: int, limit: int, booking_id: int | None = None
+) -> tuple[list[Ticket], int]:
+    """A customer's own tickets, newest booking first, seats of one booking in order."""
+    condition = [Ticket.customer_id == customer_id]
+    if booking_id is not None:
+        condition.append(Ticket.booking_id == booking_id)
+    total = db.scalar(select(func.count()).select_from(Ticket).where(*condition)) or 0
+    rows = db.scalars(
+        select(Ticket)
+        .where(*condition)
+        .options(*_LOAD_DETAILS)
+        .order_by(Ticket.issued_at.desc(), Ticket.booking_id.desc(), Ticket.booking_item_id, Ticket.sequence_no)
+        .offset(offset)
+        .limit(limit)
+    )
+    return list(rows), total
 
 
 def cancel_for_booking(db: Session, booking_id: int, now: datetime) -> int:

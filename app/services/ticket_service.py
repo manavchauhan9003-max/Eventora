@@ -2,15 +2,17 @@
 
 This module must never import booking_service (that would be a circular import)."""
 import logging
+from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy.orm import Session
 
 from app.models.booking import Booking, BookingStatus
+from app.models.user import User
 from app.models.ticket import Ticket, TicketStatus
 from app.repositories import booking_repository, ticket_repository
 from app.schemas.ticket import TicketDisplayStatus, TicketEventSummary, TicketRead
-from app.services import ticket_qr
+from app.services import ticket_pdf, ticket_qr
 from app.utils.reference import generate_ticket_code
 
 logger = logging.getLogger(__name__)
@@ -113,4 +115,81 @@ def to_read_schema(ticket: Ticket, now: datetime) -> TicketRead:
         ),
         issued_at=ticket.issued_at,
         checked_in_at=ticket.checked_in_at,
+    )
+
+# --------------------------------------------------------------------------- customer reads
+class TicketNotFoundError(Exception):
+    """No such ticket, OR it belongs to someone else. Deliberately the same error: a 404 for
+    both means an attacker cannot learn which ticket ids exist (IDOR protection)."""
+
+
+class TicketNotDownloadableError(Exception):
+    """The ticket exists and is yours, but a PDF would be meaningless (it was cancelled)."""
+
+
+@dataclass(frozen=True)
+class TicketPdf:
+    content: bytes
+    filename: str
+
+
+def get_customer_ticket(db: Session, customer: User, ticket_id: int) -> Ticket:
+    ticket = ticket_repository.get_by_id(db, ticket_id)
+    if ticket is None or ticket.customer_id != customer.id:
+        raise TicketNotFoundError
+    return ticket
+
+
+def list_customer_tickets(
+    db: Session, customer: User, page: int, page_size: int, booking_id: int | None = None
+) -> tuple[list[Ticket], int]:
+    return ticket_repository.list_for_customer(db, customer.id, (page - 1) * page_size, page_size, booking_id)
+
+
+_STATUS_LABELS = {
+    TicketDisplayStatus.VALID: "VALID",
+    TicketDisplayStatus.CHECKED_IN: "USED",
+    TicketDisplayStatus.EXPIRED: "EXPIRED",
+}
+
+
+def _pdf_data(ticket: Ticket, now: datetime) -> ticket_pdf.TicketPdfData:
+    event = ticket.event
+    return ticket_pdf.TicketPdfData(
+        ticket_code=ticket.ticket_code,
+        ticket_type_name=ticket.ticket_type.name,
+        booking_reference=ticket.booking.reference,
+        status_label=_STATUS_LABELS[effective_status(ticket, now)],
+        event_title=event.title,
+        venue_name=event.venue_name,
+        address=event.address,
+        city=event.city,
+        starts_at=event.start_datetime,
+        ends_at=event.end_datetime,
+        # Rebuilt from the ticket code each time; the raw token is never stored anywhere.
+        qr_png=ticket_qr.ticket_qr_png(ticket.ticket_code),
+    )
+
+
+def render_ticket_pdf(db: Session, customer: User, ticket_id: int, now: datetime) -> TicketPdf:
+    ticket = get_customer_ticket(db, customer, ticket_id)
+    if ticket.status == TicketStatus.CANCELLED:
+        raise TicketNotDownloadableError
+    return TicketPdf(
+        content=ticket_pdf.render_tickets_pdf([_pdf_data(ticket, now)]),
+        filename=f"ticket-{ticket.ticket_code}.pdf",
+    )
+
+
+def render_booking_pdf(db: Session, customer: User, booking_id: int, now: datetime) -> TicketPdf:
+    """All of one booking's usable tickets in a single PDF, one page each."""
+    booking = booking_repository.get_by_id(db, booking_id)
+    if booking is None or booking.customer_id != customer.id:
+        raise TicketNotFoundError
+    tickets = [t for t in ticket_repository.list_for_booking(db, booking_id) if t.status != TicketStatus.CANCELLED]
+    if not tickets:  # still pending/unpaid, cancelled, or expired: there is nothing to download
+        raise TicketNotDownloadableError
+    return TicketPdf(
+        content=ticket_pdf.render_tickets_pdf([_pdf_data(t, now) for t in tickets]),
+        filename=f"tickets-{booking.reference}.pdf",
     )
