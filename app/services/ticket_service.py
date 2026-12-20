@@ -7,8 +7,9 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app.models.booking import Booking, BookingStatus
-from app.models.ticket import Ticket
+from app.models.ticket import Ticket, TicketStatus
 from app.repositories import booking_repository, ticket_repository
+from app.schemas.ticket import TicketDisplayStatus, TicketEventSummary, TicketRead
 from app.services import ticket_qr
 from app.utils.reference import generate_ticket_code
 
@@ -76,3 +77,40 @@ def backfill_missing_tickets(db: Session) -> int:
         raise
     db.rollback()  # end the read-only transaction opened by the last query
     return created
+
+def effective_status(ticket: Ticket, now: datetime) -> TicketDisplayStatus:
+    """The status a client should see. `expired` is derived, never stored.
+
+    Precedence: a used ticket stays "checked_in" and a cancelled one stays "cancelled" forever;
+    only an unused (valid) ticket whose event has ended becomes "expired"."""
+    if ticket.status == TicketStatus.CHECKED_IN:
+        return TicketDisplayStatus.CHECKED_IN
+    if ticket.status == TicketStatus.CANCELLED:
+        return TicketDisplayStatus.CANCELLED
+    if ticket.event.end_datetime <= now:
+        return TicketDisplayStatus.EXPIRED
+    return TicketDisplayStatus.VALID
+
+
+def to_read_schema(ticket: Ticket, now: datetime) -> TicketRead:
+    """Build the owner-facing response by hand, so a new column can never leak by accident."""
+    event = ticket.event
+    return TicketRead(
+        id=ticket.id,
+        ticket_code=ticket.ticket_code,
+        booking_id=ticket.booking_id,
+        booking_reference=ticket.booking.reference,
+        status=effective_status(ticket, now),
+        ticket_type_id=ticket.ticket_type_id,
+        ticket_type_name=ticket.ticket_type.name,
+        event=TicketEventSummary(
+            id=event.id,
+            title=event.title,
+            venue_name=event.venue_name,
+            city=event.city,
+            start_datetime=event.start_datetime,
+            end_datetime=event.end_datetime,
+        ),
+        issued_at=ticket.issued_at,
+        checked_in_at=ticket.checked_in_at,
+    )
