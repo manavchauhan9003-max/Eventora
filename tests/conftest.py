@@ -11,6 +11,10 @@ os.environ["RAZORPAY_KEY_ID"] = "rzp_test_unittests"
 os.environ["RAZORPAY_KEY_SECRET"] = "unit-test-key-secret"
 os.environ["RAZORPAY_WEBHOOK_SECRET"] = "unit-test-webhook-secret"
 os.environ["QR_SIGNING_KEY"] = "unit-test-qr-signing-key-0123456789abcdef"
+# Never send real email from tests, whatever .env says.
+os.environ["EMAIL_ENABLED"] = "false"
+os.environ["SMTP_USERNAME"] = ""
+os.environ["SMTP_PASSWORD"] = ""
 
 import requests  # noqa: E402 
 from app.services.payment_gateway import GatewayRefund  # noqa: E402

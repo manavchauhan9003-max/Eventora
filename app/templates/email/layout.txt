@@ -1,0 +1,11 @@
+Hi {{ name }},
+
+{% for paragraph in paragraphs %}
+{{ paragraph }}
+
+{% endfor %}
+{% for label, value in details %}
+{{ label }}: {{ value }}
+{% endfor %}
+
+Eventora

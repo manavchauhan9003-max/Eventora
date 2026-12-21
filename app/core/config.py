@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import EmailStr, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -62,6 +62,17 @@ class Settings(BaseSettings):
     razorpay_webhook_secret: SecretStr | None = None
     razorpay_timeout_seconds: float = Field(default=10.0, ge=1, le=60)
     payment_window_minutes: int = Field(default=15, ge=1, le=120)
+
+    # Email (SMTP). Disabled by default, so nothing is sent until you opt in.
+    email_enabled: bool = False
+    smtp_host: str = "localhost"
+    smtp_port: int = Field(default=1025, ge=1, le=65535)
+    smtp_security: Literal["none", "starttls", "ssl"] = "none"
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_timeout_seconds: float = Field(default=10.0, ge=1, le=60)
+    email_from_address: EmailStr = "no-reply@eventora.example.com"
+    email_from_name: str = "Eventora"
 
     # Browser origins allowed to call the API, comma-separated. Empty = CORS disabled.
     cors_origins: str = ""
@@ -129,6 +140,25 @@ class Settings(BaseSettings):
     def razorpay_enabled(self) -> bool:
         return self.razorpay_key_id is not None and self.razorpay_key_secret is not None
 
+    @field_validator("smtp_username", "smtp_password", mode="before")
+    @classmethod
+    def _blank_smtp_credential_means_unset(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value if value.strip() else None
+        return value
+
+    @model_validator(mode="after")
+    def _check_email_settings(self) -> "Settings":
+        if (self.smtp_username is None) != (self.smtp_password is None):
+            raise ValueError("SMTP_USERNAME and SMTP_PASSWORD must be set together")
+        if not self.email_enabled or self.smtp_security != "none":
+            return self
+        local = self.smtp_host in {"localhost", "127.0.0.1"}
+        if self.environment == "production" or (self.smtp_username and not local):
+            raise ValueError("SMTP_SECURITY must be 'starttls' or 'ssl' for this SMTP setup")
+        return self
+
+    
     @field_validator("cors_origins")
     @classmethod
     def _cors_origins_are_explicit(cls, value: str) -> str:
