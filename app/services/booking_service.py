@@ -11,7 +11,7 @@ from app.models.user import User
 from app.repositories import booking_repository, event_repository, ticket_type_repository, payment_repository
 from app.schemas.booking import BookingCreate
 from app.utils.reference import generate_booking_reference
-
+from app.services import notification_service
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -222,8 +222,11 @@ def _apply_transition(
     # rolls back with it, so a confirmed booking can never exist without its tickets.
     if target == BookingStatus.CONFIRMED:
         ticket_service.issue_for_booking(object_session(booking), booking)
+        notification_service.notify_booking_confirmed(object_session(booking), booking)
     elif target == BookingStatus.CANCELLED and previous == BookingStatus.CONFIRMED:
         ticket_service.cancel_for_booking(object_session(booking), booking.id, now)
+    if target == BookingStatus.CANCELLED:
+        notification_service.notify_booking_cancelled(object_session(booking), booking)
     if target in (BookingStatus.CANCELLED, BookingStatus.EXPIRED):
         # No tickets will come from this booking: retire its open payment order too.
         payment_repository.retire_open_orders(object_session(booking), booking.id)

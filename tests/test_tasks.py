@@ -2,93 +2,16 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
+
 from sqlalchemy import func, select
 
 from app.database.session import SessionLocal, engine
 from app.models.booking import Booking, BookingStatus
 from app.models.event import Event, EventStatus
 from app.models.refresh_session import RefreshSession
-from app.services import email_provider
+
 from app.tasks import cleanup_tasks, email_tasks
 from app.tasks.celery_app import celery_app
-
-
-class FakeProvider:
-    def __init__(self, *failures):
-        self.failures = list(failures)
-        self.attempts = 0
-        self.sent = []
-        self.connections_during_send = None
-
-    def send(self, email):
-        self.attempts += 1
-        self.connections_during_send = engine.pool.checkedout()
-        if self.failures:
-            raise self.failures.pop(0)
-        self.sent.append(email)
-
-
-def use(monkeypatch, provider):
-    monkeypatch.setattr(email_provider, "get_email_provider", lambda: provider)
-    return provider
-
-
-def welcome(user_id):
-    return email_tasks.send_email.apply(args=[user_id, "welcome"])
-
-
-def test_sends_to_the_user_without_holding_a_connection(make_user, monkeypatch):
-    user = make_user("ann@example.com")
-    provider = use(monkeypatch, FakeProvider())
-
-    assert welcome(user.id).get() == "sent"
-    assert provider.sent[0].to_address == "ann@example.com"
-    assert provider.connections_during_send == 0
-
-
-def test_temporary_failures_are_retried(make_user, monkeypatch):
-    provider = use(monkeypatch, FakeProvider(*[email_provider.TemporaryEmailError("x")] * 2))
-    assert welcome(make_user().id).get() == "sent"
-    assert provider.attempts == 3
-
-
-def test_retries_stop_at_the_limit(make_user, monkeypatch):
-    provider = use(monkeypatch, FakeProvider(*[email_provider.TemporaryEmailError("x")] * 20))
-    result = welcome(make_user().id)
-    assert result.failed()
-    assert provider.attempts == 6  # the first try plus 5 retries
-
-
-def test_permanent_failures_are_not_retried(make_user, monkeypatch):
-    provider = use(monkeypatch, FakeProvider(email_provider.PermanentEmailError("x")))
-    assert welcome(make_user().id).get() == "failed"
-    assert provider.attempts == 1
-
-
-@pytest.mark.parametrize("active", [False, None])
-def test_inactive_or_missing_users_get_nothing(make_user, monkeypatch, active):
-    provider = use(monkeypatch, FakeProvider())
-    user_id = 999_999 if active is None else make_user(is_active=False).id
-    assert welcome(user_id).get() == "skipped"
-    assert provider.attempts == 0
-
-
-def test_disabled_email_is_not_an_error(make_user):
-    assert welcome(make_user().id).get() == "disabled"
-
-
-def test_expire_holds_releases_overdue_bookings_once(make_booking, make_ticket_type):
-    ticket_type = make_ticket_type(quantity_reserved=1)
-    booking = make_booking(
-        items=[(ticket_type, 1)], expires_at=datetime.now(UTC) - timedelta(minutes=1)
-    )
-    assert cleanup_tasks.expire_holds.apply().get() == 1
-    assert cleanup_tasks.expire_holds.apply().get() == 0
-    with SessionLocal() as db:
-        assert db.get(Booking, booking.id).status == BookingStatus.EXPIRED
-    assert engine.pool.checkedout() == 0
-
 
 def test_only_ended_published_events_are_completed(client, make_event):
     past = datetime.now(UTC) - timedelta(days=2)

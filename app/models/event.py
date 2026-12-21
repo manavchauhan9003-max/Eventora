@@ -74,6 +74,10 @@ class Event(Base):
     start_datetime: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     end_datetime: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     banner_image_url: Mapped[str | None] = mapped_column(String(500))
+    # IANA name. The instants are stored unambiguously; this says how to SHOW them.
+    timezone: Mapped[str] = mapped_column(
+        String(64), default="Asia/Kolkata", server_default="Asia/Kolkata"
+    )
 
     status: Mapped[EventStatus] = mapped_column(
         Enum(

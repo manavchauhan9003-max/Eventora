@@ -18,6 +18,7 @@ from app.models.user import User, UserRole
 from app.repositories import refresh_session_repository, user_repository
 from app.schemas.auth import RegisterRequest, TokenResponse
 from app.utils.email import normalize_email
+from app.services import notification_service
 
 # Verified against when the email is unknown, so both failure paths cost the same time.
 _DUMMY_HASH = hash_password("dummy-password-for-timing-only-1")
@@ -52,6 +53,7 @@ def register_user(db: Session, data: RegisterRequest) -> User:
 
     try:
         user_repository.add(db, user)
+        notification_service.notify_welcome(db, user)
         db.commit()
     except IntegrityError as exc:
         db.rollback()

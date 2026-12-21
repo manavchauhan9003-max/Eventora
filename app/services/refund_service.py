@@ -2,7 +2,7 @@ import logging
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-
+from app.services import notification_service
 from sqlalchemy.orm import Session
 
 from app.database.session import SessionLocal
@@ -53,11 +53,13 @@ def process_refund(db: Session, gateway: PaymentGateway, refund_id: int) -> Refu
     if payment.status != PaymentStatus.CAPTURED:
         refund.status = RefundStatus.FAILED
         refund.failure_reason = "Payment is not refundable"
+        notification_service.notify_refund(db, refund, payment)
         db.commit()
         return RefundResult.FAILED
     if refund.attempts >= MAX_ATTEMPTS:
         refund.status = RefundStatus.FAILED
         refund.failure_reason = f"Gave up after {refund.attempts} attempts; check the Razorpay Dashboard"
+        notification_service.notify_refund(db, refund, payment)
         db.commit()
         return RefundResult.FAILED
     refund.attempts += 1
@@ -88,10 +90,12 @@ def process_refund(db: Session, gateway: PaymentGateway, refund_id: int) -> Refu
     if rejected:
         refund.status = RefundStatus.FAILED
         refund.failure_reason = "Razorpay rejected the refund"
+        notification_service.notify_refund(db, refund, payment)
         db.commit()
         return RefundResult.FAILED
     if unknown:
         refund.failure_reason = f"Razorpay was unavailable (attempt {attempt})"
+
         db.commit()
         return RefundResult.RETRY_LATER
 
@@ -109,6 +113,8 @@ def process_refund(db: Session, gateway: PaymentGateway, refund_id: int) -> Refu
         outcome = RefundResult.FAILED
     else:
         outcome = RefundResult.SUBMITTED  # stays pending, now carrying its provider id
+    if refund.status != RefundStatus.PENDING:
+        notification_service.notify_refund(db, refund, payment)
     db.commit()
     return outcome
 

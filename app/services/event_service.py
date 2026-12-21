@@ -8,7 +8,7 @@ from app.models.user import User, UserRole
 from app.repositories import category_repository, event_repository
 from app.schemas.event import EventCreate, EventUpdate
 from app.utils.slug import slugify
-
+from app.services import notification_service
 from datetime import UTC, datetime
 from app.services import booking_service
 from app.services.event_status import (
@@ -158,6 +158,7 @@ def submit_event(db: Session, organizer: User, event_id: int) -> Event:
     event.rejection_reason = None
     event.reviewed_by_id = None
     event.reviewed_at = None
+    notification_service.notify_event_submitted(db, event)
     db.commit()
     return event
 
@@ -178,6 +179,7 @@ def cancel_event(db: Session, user: User, event_id: int) -> Event:
     # Same transaction: no booking can outlive its cancelled event, and no ticket stays held.
     # Phase 6 will add refunds for confirmed bookings here.
     booking_service.cancel_bookings_for_event(db, event.id, _now())
+    notification_service.notify_event_cancelled(db, event)
     db.commit()
     return event
 
@@ -197,6 +199,7 @@ def approve_event(db: Session, admin: User, event_id: int) -> Event:
     event.reviewed_by_id = admin.id
     event.reviewed_at = now
     event.rejection_reason = None
+    notification_service.notify_event_approved(db, event)
     db.commit()
     return event
 
@@ -211,6 +214,7 @@ def reject_event(db: Session, admin: User, event_id: int, reason: str) -> Event:
     event.rejection_reason = reason
     event.reviewed_by_id = admin.id
     event.reviewed_at = _now()
+    notification_service.notify_event_rejected(db, event)
     db.commit()
     return event
 

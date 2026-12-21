@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.models.payment import PaymentStatus, PaymentWebhookEvent, RefundStatus, WebhookEventStatus
 from app.repositories import payment_repository
 from app.services import payment_service
+from app.services import notification_service
 
 logger = logging.getLogger(__name__)
 MAX_FAILURE_TEXT = 200
@@ -97,7 +98,8 @@ def _on_failed(db: Session, payload: dict) -> WebhookEventStatus:
     if payment.status not in (PaymentStatus.INITIATED, PaymentStatus.CREATED):
         return IGNORED  # a failure must never override a captured, refunded or retired payment
     reason = entity.get("error_description") or entity.get("error_reason") or "Payment attempt failed"
-    payment.failure_reason = str(reason)[:MAX_FAILURE_TEXT]  # status is NOT changed: the customer may retry
+    payment.failure_reason = str(reason)[:MAX_FAILURE_TEXT]  # status is NOT changed:the customer may retry
+    notification_service.notify_payment_failed(db, payment)
     db.commit()
     return PROCESSED
 
@@ -139,6 +141,7 @@ def _on_refund_processed(db: Session, payload: dict) -> WebhookEventStatus:
     refund.failure_reason = None
     if payment.status == PaymentStatus.CAPTURED:
         payment.status = PaymentStatus.REFUNDED  # refunds are always full
+    notification_service.notify_refund(db, refund, payment)
     db.commit()
     return PROCESSED
 
@@ -153,6 +156,7 @@ def _on_refund_failed(db: Session, payload: dict) -> WebhookEventStatus:
     refund.status = RefundStatus.FAILED
     refund.provider_refund_id = refund_id
     refund.failure_reason = "Refund failed at the provider"
+    notification_service.notify_refund(db, refund, payment)
     db.commit()
     return PROCESSED
 

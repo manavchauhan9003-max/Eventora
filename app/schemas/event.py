@@ -15,6 +15,8 @@ from app.models.event import EventStatus
 from app.schemas.category import CategoryRead
 from app.schemas.common import MAX_DB_INT
 
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=5000)]
 Venue = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -28,6 +30,18 @@ def _require_http_url(value: str) -> str:
         raise ValueError("Must be an http or https URL")
     return value
 
+def _require_timezone(value: str) -> str:
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        raise ValueError("Unknown time zone; use a name such as Asia/Kolkata") from None
+    return value
+
+
+TimezoneName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64),
+    AfterValidator(_require_timezone),
+]
 
 BannerUrl = Annotated[
     str,
@@ -52,6 +66,7 @@ class EventCreate(BaseModel):
     start_datetime: AwareDatetime
     end_datetime: AwareDatetime
     banner_image_url: BannerUrl | None = None
+    timezone: TimezoneName = "Asia/Kolkata"
 
     @model_validator(mode="after")
     def _end_after_start(self) -> "EventCreate":
@@ -76,6 +91,7 @@ class EventUpdate(BaseModel):
     start_datetime: AwareDatetime | None = None
     end_datetime: AwareDatetime | None = None
     banner_image_url: BannerUrl | None = None
+    timezone: TimezoneName | None = None 
 
     @model_validator(mode="after")
     def _validate_sent_fields(self) -> "EventUpdate":
@@ -110,6 +126,7 @@ class PublicEventRead(BaseModel):
     published_at: AwareDatetime | None
     created_at: AwareDatetime
     updated_at: AwareDatetime
+    timezone: str
 
 
 class EventRead(PublicEventRead):

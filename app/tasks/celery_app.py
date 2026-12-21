@@ -39,6 +39,7 @@ def _every(task: str, seconds: int) -> dict:
 
 
 celery_app.conf.beat_schedule = {
+    "dispatch-email-outbox": _every("email.dispatch_outbox", 10),
     "expire-booking-holds": _every("cleanup.expire_holds", 60),
     "process-pending-refunds": _every("cleanup.process_refunds", 300),
     "complete-ended-events": _every("cleanup.complete_events", 600),
