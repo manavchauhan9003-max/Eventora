@@ -1,4 +1,4 @@
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.event import Event, EventStatus
@@ -133,3 +133,13 @@ def get_for_share(db: Session, event_id: int) -> Event | None:
         .execution_options(populate_existing=True)
     )
     return db.scalar(stmt)
+
+def complete_ended(db: Session, now: datetime) -> int:
+    """published -> completed for events that are over. One atomic UPDATE; the caller commits."""
+    result = db.execute(
+        update(Event)
+        .where(Event.status == EventStatus.PUBLISHED, Event.end_datetime <= now)
+        .values(status=EventStatus.COMPLETED)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount

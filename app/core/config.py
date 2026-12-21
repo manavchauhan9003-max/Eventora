@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
-
+from urllib.parse import quote
 from pydantic import EmailStr, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     redis_db: int = Field(default=0, ge=0, le=15)
     redis_password: SecretStr | None = None
 
+    # Celery broker: the same Redis server, a different database number.
+    celery_redis_db: int = Field(default=1, ge=0, le=15)
+
     # Razorpay (all optional outside production; the payment endpoints answer 503 until configured)
     razorpay_key_id: str | None = None
     razorpay_key_secret: SecretStr | None = None
@@ -108,6 +111,12 @@ class Settings(BaseSettings):
             port=self.postgres_port,
             database=self.postgres_db,
         )
+
+    @property
+    def celery_broker_url(self) -> str:
+        password = self.redis_password.get_secret_value() if self.redis_password else ""
+        auth = f":{quote(password, safe='')}@" if password else ""
+        return f"redis://{auth}{self.redis_host}:{self.redis_port}/{self.celery_redis_db}"
 
     @field_validator(
         "razorpay_key_id", "razorpay_key_secret", "razorpay_webhook_secret", mode="before"

@@ -26,3 +26,6 @@ dist/
 build/
 .coverage
 htmlcov/
+
+# Celery beat's local schedule file
+celerybeat-schedule*

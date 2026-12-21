@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.models.refresh_session import RefreshSession
@@ -32,3 +32,7 @@ def revoke_family(db: Session, family_id: uuid.UUID, now: datetime) -> None:
         )
         .values(revoked_at=now)
     )
+
+def delete_expired_before(db: Session, cutoff: datetime) -> int:
+    """Remove sessions that expired long ago. The caller commits."""
+    return db.execute(delete(RefreshSession).where(RefreshSession.expires_at < cutoff)).rowcount

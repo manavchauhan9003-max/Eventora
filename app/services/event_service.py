@@ -85,11 +85,11 @@ def create_event(db: Session, organizer: User, data: EventCreate) -> Event:
 
 
 def get_visible_event(db: Session, event_id: int, viewer: User | None) -> Event:
-    """Published: everyone. Otherwise only the owner or an admin. Else: 404."""
+    """Published or completed: everyone. Otherwise only the owner or an admin. Else: 404."""
     event = event_repository.get_by_id(db, event_id)
     if event is None:
         raise EventNotFoundError
-    if event.status == EventStatus.PUBLISHED:
+    if event.status in (EventStatus.PUBLISHED, EventStatus.COMPLETED):
         return event
     if viewer is not None and (
         viewer.role == UserRole.ADMIN or event.organizer_id == viewer.id

@@ -15,6 +15,7 @@ os.environ["QR_SIGNING_KEY"] = "unit-test-qr-signing-key-0123456789abcdef"
 os.environ["EMAIL_ENABLED"] = "false"
 os.environ["SMTP_USERNAME"] = ""
 os.environ["SMTP_PASSWORD"] = ""
+os.environ["CELERY_REDIS_DB"] = "14"
 
 import requests  # noqa: E402 
 from app.services.payment_gateway import GatewayRefund  # noqa: E402
@@ -45,7 +46,7 @@ from app.main import app  # noqa: E402
 from app.models.user import User, UserRole  # noqa: E402
 
 from dataclasses import dataclass  # noqa: E402
-
+from app.models.ticket import TicketStatus,Ticket
 from app.models.ticket_type import TicketType  # noqa: E402
 
 import time  # noqa: E402
@@ -495,7 +496,7 @@ def fake_gateway(monkeypatch):
     return gateway
 
 @pytest.fixture
-def make_ticket(clean_db: None, make_booking: Callable[..., Booking]) -> Callable[..., "Ticket"]:
+def make_ticket(clean_db: None, make_booking: Callable[..., Booking]) -> Callable[..., Ticket]:
     """Insert one ticket row directly (no services involved). Builds a confirmed booking
     unless one is passed. The token hash is derived from `token` so tests can reuse it."""
     import hashlib
