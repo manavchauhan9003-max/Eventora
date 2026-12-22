@@ -13,8 +13,9 @@ def add(db: Session, event: Event) -> Event:
 def get_by_id(db: Session, event_id: int, *, for_update: bool = False) -> Event | None:
     stmt = select(Event).where(Event.id == event_id).options(joinedload(Event.category))
     if for_update:
-        # of=Event: lock only the events row (PostgreSQL cannot lock an outer-joined row).
-        stmt = stmt.with_for_update(of=Event)
+        # FOR NO KEY UPDATE, not FOR UPDATE: still excludes other event changes and new bookings
+        # (FOR SHARE), but lets a confirming payment insert its tickets. See tests/test_lock_order.py.
+        stmt = stmt.with_for_update(of=Event, key_share=True)
     return db.scalar(stmt)
 
 
