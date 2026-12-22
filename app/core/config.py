@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     email_from_address: EmailStr = "no-reply@eventora.example.com"
     email_from_name: str = "Eventora"
 
+    # Logging. "auto" means JSON in production and readable text elsewhere.
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    log_format: Literal["auto", "json", "text"] = "auto"
+
     # Rate limits, written as "requests/seconds".
     rate_limit_enabled: bool = True
     rate_limit_login: str = "5/60"  # per address and email

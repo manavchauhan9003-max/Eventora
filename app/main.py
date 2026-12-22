@@ -2,15 +2,19 @@ from fastapi import FastAPI
 
 from app.core.config import get_settings
 from app.core.error_handlers import register_error_handlers
-from app.routers import admin, admin_events, auth, categories, events, system, ticket_type, bookings, payments, webhooks, admin_refunds, tickets, ticket_scan,event_tickets,admin_tickets,organizer_analytics, admin_analytics
+from app.routers import admin, admin_events, auth, categories, events, system, ticket_type, bookings, payments, webhooks, admin_refunds, tickets, ticket_scan,event_tickets,admin_tickets,organizer_analytics, admin_analytics,admin_system
 from app.core.cors import configure_cors
 
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.core.security_headers import SecurityHeadersMiddleware
 
+from app.core.logging import configure_logging
+from app.core.request_context import RequestContextMiddleware
+
 
 settings = get_settings()
 production = settings.environment == "production"
+configure_logging()
 
 app = FastAPI(
     title=settings.app_name,
@@ -25,6 +29,7 @@ app = FastAPI(
 
 register_error_handlers(app)
 configure_cors(app, settings.cors_origin_list)
+app.add_middleware(RequestContextMiddleware)
 if settings.allowed_host_list:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_host_list)
 app.add_middleware(SecurityHeadersMiddleware, hsts=production)  # added last = outermost
@@ -46,3 +51,4 @@ app.include_router(event_tickets.router, prefix="/api/v1")
 app.include_router(admin_tickets.router, prefix="/api/v1")
 app.include_router(organizer_analytics.router, prefix="/api/v1")
 app.include_router(admin_analytics.router, prefix="/api/v1")
+app.include_router(admin_system.router, prefix="/api/v1")
