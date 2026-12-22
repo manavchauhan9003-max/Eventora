@@ -7,7 +7,13 @@ from app.schemas.common import PathId
 from app.dependencies.auth import OptionalUser, OrganizerOrAdminUser, OrganizerUser
 from app.models.event import EventStatus
 from app.schemas.common import Page, PathId,MAX_DB_INT
-from app.schemas.event import EventCreate, EventRead, EventUpdate, PublicEventRead
+from app.schemas.event import (
+    EventCreate,
+    EventRead,
+    EventReschedule,
+    EventUpdate,
+    PublicEventRead,
+)
 from app.services import event_service, refund_service
 from app.services.event_status import InvalidTransitionError
 from pydantic import AwareDatetime
@@ -151,4 +157,29 @@ def cancel_event(event_id: PathId, user: OrganizerOrAdminUser, db: DbSession,bac
     except InvalidTransitionError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     background_tasks.add_task(refund_service.process_pending_refunds_task)
+    return EventRead.model_validate(event)
+
+@router.post("/{event_id}/reschedule", response_model=EventRead)
+def reschedule_event(
+    event_id: PathId, payload: EventReschedule, user: OrganizerOrAdminUser, db: DbSession
+):
+    """Change the times of a published event and notify ticket holders."""
+    try:
+        event = event_service.reschedule_event(
+            db, user, event_id, payload.start_datetime, payload.end_datetime
+        )
+    except event_service.EventNotFoundError:
+        raise _not_found()
+    except event_service.EventNotReschedulableError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only a published event that has not started can be rescheduled",
+        )
+    except event_service.EventStartInPastError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="The new start time must be in the future",
+        )
+    except event_service.EventValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
     return EventRead.model_validate(event)

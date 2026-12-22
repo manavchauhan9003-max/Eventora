@@ -14,7 +14,11 @@ settings = get_settings()
 celery_app = Celery(
     "eventora",
     broker=settings.celery_broker_url,
-    include=["app.tasks.email_tasks", "app.tasks.cleanup_tasks"],
+    include=[
+        "app.tasks.email_tasks",
+        "app.tasks.cleanup_tasks",
+        "app.tasks.reminder_tasks",
+    ],
 )
 
 celery_app.conf.update(
@@ -44,4 +48,5 @@ celery_app.conf.beat_schedule = {
     "process-pending-refunds": _every("cleanup.process_refunds", 300),
     "complete-ended-events": _every("cleanup.complete_events", 600),
     "purge-old-refresh-sessions": _every("cleanup.purge_sessions", 86_400),
+    "queue-event-reminders": _every("reminders.queue_due", 300),
 }

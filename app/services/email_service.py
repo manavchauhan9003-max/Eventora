@@ -87,7 +87,10 @@ SPECS: dict[EmailType, _Spec] = {
     ),
     EmailType.EVENT_RESCHEDULED: _Spec(
         "New time: {{ event_title }}",
-        ("The organizer has changed the time of this event. The new details are below.",),
+            (
+            "The time of this event has changed. The new details are below.",
+            "If you cannot attend, you can cancel your booking before the event starts.",
+        ),
         (*_BOOKING, *_WHEN_WHERE),
     ),
     EmailType.EVENT_SUBMITTED: _Spec(

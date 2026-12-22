@@ -16,6 +16,7 @@ os.environ["EMAIL_ENABLED"] = "false"
 os.environ["SMTP_USERNAME"] = ""
 os.environ["SMTP_PASSWORD"] = ""
 os.environ["CELERY_REDIS_DB"] = "14"
+os.environ["REMINDER_OFFSETS_HOURS"] = "24"
 
 import requests  # noqa: E402 
 from app.services.payment_gateway import GatewayRefund  # noqa: E402

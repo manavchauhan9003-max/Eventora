@@ -143,3 +143,10 @@ def complete_ended(db: Session, now: datetime) -> int:
         .execution_options(synchronize_session=False)
     )
     return result.rowcount
+
+def get_for_reschedule(db: Session, event_id: int) -> Event | None:
+    """FOR NO KEY UPDATE: blocks new bookings and other changes to this event, but not the
+    foreign-key checks of a payment being confirmed, which would otherwise deadlock with us."""
+    return db.scalar(
+        select(Event).where(Event.id == event_id).with_for_update(key_share=True)
+    )

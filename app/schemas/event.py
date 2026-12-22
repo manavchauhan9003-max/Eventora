@@ -148,3 +148,15 @@ class AdminEventRead(EventRead):
 
     reviewed_by_id: int | None
     reviewed_at: AwareDatetime | None
+
+class EventReschedule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start_datetime: AwareDatetime
+    end_datetime: AwareDatetime
+
+    @model_validator(mode="after")
+    def _end_after_start(self) -> "EventReschedule":
+        if self.end_datetime <= self.start_datetime:
+            raise ValueError("end_datetime must be after start_datetime")
+        return self

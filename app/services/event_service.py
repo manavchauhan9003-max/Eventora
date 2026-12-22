@@ -5,10 +5,10 @@ from sqlalchemy.orm import Session
 
 from app.models.event import Event, EventStatus
 from app.models.user import User, UserRole
-from app.repositories import category_repository, event_repository
+from app.repositories import category_repository, event_repository, ticket_type_repository
 from app.schemas.event import EventCreate, EventUpdate
 from app.utils.slug import slugify
-from app.services import notification_service
+from app.services import booking_service, notification_service, reminder_service
 from datetime import UTC, datetime
 from app.services import booking_service
 from app.services.event_status import (
@@ -266,3 +266,37 @@ def list_public_events(
         limit=page_size,
     )
 
+class EventNotReschedulableError(Exception):
+    """Only a published event that has not started can be rescheduled."""
+
+
+def reschedule_event(
+    db: Session, user: User, event_id: int, start: datetime, end: datetime
+) -> Event:
+    """Owner or admin. Changes the times and records one notice per ticket holder, atomically."""
+    event = event_repository.get_for_reschedule(db, event_id)
+    if event is None or (user.role != UserRole.ADMIN and event.organizer_id != user.id):
+        raise EventNotFoundError
+
+    now = _now()
+    if event.status != EventStatus.PUBLISHED or event.start_datetime <= now:
+        raise EventNotReschedulableError
+    if start <= now:
+        raise EventStartInPastError
+    if start == event.start_datetime and end == event.end_datetime:
+        raise EventValidationError("The new times are the same as the current ones")
+
+    # Ticket sales may not run past the end of the event.
+    ids = ticket_type_repository.ids_for_event(db, event.id)
+    for ticket_type in ticket_type_repository.lock_many(db, sorted(ids)):
+        if ticket_type.sale_starts_at is not None and ticket_type.sale_starts_at >= end:
+            db.rollback()
+            raise EventValidationError("A ticket type would start selling after the event ends")
+        if ticket_type.sale_ends_at is not None and ticket_type.sale_ends_at > end:
+            ticket_type.sale_ends_at = end
+
+    event.start_datetime = start
+    event.end_datetime = end
+    reminder_service.notify_rescheduled(db, event, now)
+    db.commit()
+    return event

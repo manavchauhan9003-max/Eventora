@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     # Celery broker: the same Redis server, a different database number.
     celery_redis_db: int = Field(default=1, ge=0, le=15)
 
+    # Hours before an event starts at which ticket holders are reminded, e.g. "168,24".
+    reminder_offsets_hours: str = "24"
+
     # Razorpay (all optional outside production; the payment endpoints answer 503 until configured)
     razorpay_key_id: str | None = None
     razorpay_key_secret: SecretStr | None = None
@@ -111,6 +114,19 @@ class Settings(BaseSettings):
             port=self.postgres_port,
             database=self.postgres_db,
         )
+
+    @field_validator("reminder_offsets_hours")
+    @classmethod
+    def _check_reminder_offsets(cls, value: str) -> str:
+        parts = [part.strip() for part in value.split(",")]
+        if not all(part.isdecimal() and 1 <= int(part) <= 720 for part in parts):
+            raise ValueError("REMINDER_OFFSETS_HOURS must be whole hours from 1 to 720")
+        return value
+
+    @property
+    def reminder_offsets(self) -> list[int]:
+        """Smallest first, without duplicates."""
+        return sorted({int(part) for part in self.reminder_offsets_hours.split(",")})
 
     @property
     def celery_broker_url(self) -> str:

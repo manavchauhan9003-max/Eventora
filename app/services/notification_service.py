@@ -181,15 +181,19 @@ def _deliver_next(db: Session, provider: email_provider.EmailProvider) -> str | 
     # 2. Build and send. No row lock is held while SMTP is slow.
     try:
         user = db.get(User, row.user_id)
-        attachments = None
+        context, attachments = None, None
         if user is not None and user.is_active and now - row.created_at <= MAX_AGE:
+            from app.services import reminder_service  # here to avoid an import cycle
+
+            context = reminder_service.current_context(db, row, user)
+        if context is not None:
             attachments = _attachments(db, row, user)
         if attachments is None:
             db.rollback()
             return _finish(db, row_id, attempt, OutboxStatus.SKIPPED)
         email = email_service.build_email(
             EmailType(row.email_type), to_address=user.email, to_name=user.full_name,
-            context=row.context, attachments=attachments,
+            context=context, attachments=attachments,
         )
         db.rollback()  # end the read transaction before the network call
         provider.send(email)
