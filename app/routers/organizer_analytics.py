@@ -1,10 +1,16 @@
 """Every figure here is limited to the calling organizer's own events."""
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Query
 
 from app.database.session import DbSession
-from app.dependencies.analytics import EventFilter, PageNumber, PageSize, PeriodParams
+from app.dependencies.analytics import (
+    EventFilter,
+    PageNumber,
+    PageSize,
+    PeriodParams,
+    run_report,
+)
 from app.dependencies.auth import OrganizerUser
 from app.schemas.analytics import (
     BookingReport,
@@ -22,18 +28,9 @@ router = APIRouter(prefix="/organizer/analytics", tags=["Organizer analytics"])
 GroupBy = Literal["day", "month"]
 
 
-def _call(function, *args):
-    try:
-        return function(*args)
-    except analytics_service.AnalyticsEventNotFoundError:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found") from None
-    except analytics_service.AnalyticsRangeError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
-
-
 @router.get("/overview", response_model=Overview)
 def overview(user: OrganizerUser, db: DbSession, period: PeriodParams, event_id: EventFilter = None):
-    return _call(analytics_service.overview, db, user.id, event_id, period)
+    return run_report(analytics_service.overview, db, user.id, event_id, period)
 
 
 @router.get("/revenue", response_model=RevenueReport)
@@ -45,7 +42,7 @@ def revenue(
     group_by: GroupBy = "day",
     limit: Annotated[int, Query(ge=1, le=100)] = 10,
 ):
-    return _call(analytics_service.revenue, db, user.id, event_id, period, group_by, limit)
+    return run_report(analytics_service.revenue, db, user.id, event_id, period, group_by, limit)
 
 
 @router.get("/bookings", response_model=BookingReport)
@@ -56,7 +53,7 @@ def bookings(
     event_id: EventFilter = None,
     group_by: GroupBy = "day",
 ):
-    return _call(analytics_service.bookings, db, user.id, event_id, period, group_by)
+    return run_report(analytics_service.bookings, db, user.id, event_id, period, group_by)
 
 
 @router.get("/events", response_model=Page[EventPerformance])
@@ -72,7 +69,7 @@ def ticket_sales(
     page: PageNumber = 1,
     page_size: PageSize = 20,
 ):
-    return _call(analytics_service.ticket_sales, db, user.id, event_id, page, page_size)
+    return run_report(analytics_service.ticket_sales, db, user.id, event_id, page, page_size)
 
 
 @router.get("/check-ins", response_model=CheckInReport)
@@ -83,4 +80,4 @@ def check_ins(
     page: PageNumber = 1,
     page_size: PageSize = 20,
 ):
-    return _call(analytics_service.check_ins, db, user.id, event_id, page, page_size)
+    return run_report(analytics_service.check_ins, db, user.id, event_id, page, page_size)

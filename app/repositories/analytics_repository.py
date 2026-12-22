@@ -11,6 +11,7 @@ from app.models.event import Event, EventStatus
 from app.models.payment import Payment, PaymentStatus, Refund, RefundReason, RefundStatus
 from app.models.ticket import Ticket, TicketStatus
 from app.models.ticket_type import TicketType
+from app.models.user import User
 
 
 def _scope(organizer_id: int | None, event_id: int | None) -> list:
@@ -274,3 +275,45 @@ def ticket_type_page(db: Session, organizer_id, event_id, offset: int, limit: in
         .limit(limit)
     ).all()
     return rows, total
+
+# ------------------------------------------------------------ platform-wide (admin only)
+def users_by_role(db: Session):
+    """(role, total, active). Counts only: no names or addresses leave the database."""
+    return db.execute(
+        select(User.role, func.count(), _count_if(User.is_active)).group_by(User.role)
+    ).all()
+
+
+def registration_trend(db: Session, start, end, unit: str, timezone: str):
+    bucket = func.date_trunc(unit, func.timezone(timezone, User.created_at)).label("bucket")
+    return db.execute(
+        select(bucket, func.count())
+        .where(*_within(User.created_at, start, end))
+        .group_by("bucket")
+    ).all()
+
+
+def events_by_status(db: Session):
+    return db.execute(select(Event.status, func.count()).group_by(Event.status)).all()
+
+
+def payment_volume(db: Session, start, end) -> tuple[int, int]:
+    """(count, amount) of ALL money received, including late payments that bought nothing."""
+    row = db.execute(
+        select(func.count(), _sum(Payment.amount_paise)).where(
+            Payment.status.in_([PaymentStatus.CAPTURED, PaymentStatus.REFUNDED]),
+            *_within(Payment.captured_at, start, end),
+        )
+    ).one()
+    return row[0], int(row[1])
+
+
+def refund_volume(db: Session, start, end) -> tuple[int, int]:
+    """(count, amount) of ALL money actually returned, whatever the reason."""
+    row = db.execute(
+        select(func.count(), _sum(Refund.amount_paise)).where(
+            Refund.status == RefundStatus.PROCESSED,
+            *_within(Refund.processed_at, start, end),
+        )
+    ).one()
+    return row[0], int(row[1])

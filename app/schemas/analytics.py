@@ -105,3 +105,51 @@ class CheckInReport(BaseModel):
     total: int
     page: int
     page_size: int
+
+class Volume(BaseModel):
+    count: int
+    amount_paise: int
+
+
+class UserCounts(BaseModel):
+    total: int
+    active: int
+    inactive: int
+    by_role: dict[str, int]
+
+
+class CountPoint(BaseModel):
+    period: date
+    count: int
+
+
+class AdminOverview(BaseModel):
+    users: UserCounts
+    events_by_status: dict[str, int]
+    total_bookings: int
+    confirmed_bookings: int
+    cancelled_bookings: int
+    tickets_sold: int
+    payments: Volume
+    refunds: Volume
+    revenue: Money
+    check_ins: CheckInFigures
+
+
+class AdminUserReport(UserCounts):
+    date_from: date
+    date_to: date
+    registrations: list[CountPoint]
+
+
+class AdminEventReport(BaseModel):
+    by_status: dict[str, int]
+    items: list[EventPerformance]
+    total: int
+    page: int
+    page_size: int
+
+
+class AdminRevenueReport(RevenueReport):
+    payments: Volume
+    refunds: Volume

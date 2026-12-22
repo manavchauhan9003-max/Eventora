@@ -4,7 +4,8 @@ from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
-
+from app.models.event import EventStatus
+from app.models.user import UserRole
 from app.repositories import analytics_repository as repo
 from app.repositories import event_repository
 
@@ -222,4 +223,73 @@ def check_ins(db: Session, organizer_id, event_id, page: int, page_size: int) ->
         "total": total,
         "page": page,
         "page_size": page_size,
+    }
+
+# ------------------------------------------------------------ platform-wide (admin only)
+def _user_counts(db: Session) -> dict:
+    found = {role: (total, active) for role, total, active in repo.users_by_role(db)}
+    total = sum(t for t, _ in found.values())
+    active = sum(a for _, a in found.values())
+    return {
+        "total": total,
+        "active": active,
+        "inactive": total - active,
+        "by_role": {role.value: found.get(role, (0, 0))[0] for role in UserRole},
+    }
+
+
+def _events_by_status(db: Session) -> dict:
+    found = dict(repo.events_by_status(db))
+    return {status.value: found.get(status, 0) for status in EventStatus}
+
+
+def _volume(row: tuple[int, int]) -> dict:
+    return {"count": row[0], "amount_paise": row[1]}
+
+
+def admin_overview(db: Session, period: Period) -> dict:
+    start, end = period.bounds
+    bookings_ = repo.booking_counts(db, None, None, start, end)
+    return {
+        "users": _user_counts(db),
+        "events_by_status": _events_by_status(db),
+        "total_bookings": bookings_.total,
+        "confirmed_bookings": bookings_.confirmed,
+        "cancelled_bookings": bookings_.cancelled,
+        "tickets_sold": repo.tickets_sold(db, None, None, start, end),
+        "payments": _volume(repo.payment_volume(db, start, end)),
+        "refunds": _volume(repo.refund_volume(db, start, end)),
+        "revenue": _money(*repo.money_totals(db, None, None, start, end)),
+        "check_ins": _checkin_figures(*repo.checkin_totals(db, None, None)),
+    }
+
+
+def admin_users(db: Session, period: Period, group_by: str) -> dict:
+    period = period.for_trend(group_by)
+    start, end = period.bounds
+    found = {
+        row[0].date(): row[1]
+        for row in repo.registration_trend(db, start, end, group_by, period.timezone)
+    }
+    return {
+        **_user_counts(db),
+        "date_from": period.date_from,
+        "date_to": period.date_to,
+        "registrations": [
+            {"period": day, "count": found.get(day, 0)} for day in _buckets(period, group_by)
+        ],
+    }
+
+
+def admin_events(db: Session, page: int, page_size: int) -> dict:
+    return {**events(db, None, page, page_size), "by_status": _events_by_status(db)}
+
+
+def admin_revenue(db: Session, period: Period, group_by: str, limit: int) -> dict:
+    report = revenue(db, None, None, period, group_by, limit)
+    start, end = Period(report["date_from"], report["date_to"], period.timezone).bounds
+    return {
+        **report,
+        "payments": _volume(repo.payment_volume(db, start, end)),
+        "refunds": _volume(repo.refund_volume(db, start, end)),
     }
