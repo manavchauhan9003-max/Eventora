@@ -592,10 +592,10 @@ Relationships: `bookings 1—N tickets`, `booking_items 1—N tickets`, `events 
 | GET | `/api/v1/events/{id}/check-in-stats` | event owner, admin | Issued, checked in, remaining, per ticket type |
 | GET | `/api/v1/events/{id}/check-ins` | event owner, admin | Scan history, newest first |
 | GET | `/api/v1/admin/tickets/stats` | admin | System-wide ticket and scan totals |
-| `<<FILL>>` | `<<FILL: customer ticket list>>` | customer | The customer's own tickets |
-| `<<FILL>>` | `<<FILL: ticket detail>>` | customer | One ticket |
-| `<<FILL>>` | `<<FILL: ticket PDF>>` | customer | PDF download |
-| `<<FILL>>` | `<<FILL: ticket QR image>>` | customer | QR as PNG |
+| GET | `/api/v1/tickets/me` | customer | The customer's own tickets |
+| GET | `/api/v1/tickets/{ticket_id}` | customer | One ticket |
+| GET | `/api/v1/tickets/{ticket_id}/download` | customer | PDF with QR code |
+| GET | `/api/v1/bookings/{booking_id}/tickets/download` | customer | All tickets of a booking in one PDF |
 
 Scan request body: `{"qr_token": "<scanned text>", "event_id": 12}` (`event_id` is optional and pins the scan
 to one event so a ticket for another event is rejected).
@@ -634,3 +634,129 @@ These tests need PostgreSQL (`eventora_test_db`) and the test settings in `tests
 - Scans of unknown tokens are not tied to an event, so they are absent from an event's history.
 - Cancelling a confirmed booking also cancels any checked-in tickets of that booking (allowed only before the event starts).
 - Emails and automatic ticket delivery arrive with Celery (Phase 7).
+
+
+## Phase 7: Background jobs, email, analytics and hardening
+
+### Running locally (Windows PowerShell)
+
+PostgreSQL and Redis must be running. Use one terminal for each process.
+
+```powershell
+uvicorn app.main:app --reload
+celery -A app.tasks.celery_app worker --pool=solo --loglevel=info
+celery -A app.tasks.celery_app beat --loglevel=info
+```
+
+Run only **one** beat process, or tasks are scheduled twice.
+With `--pool=solo`, Celery task time limits are not enforced.
+
+### Notification lifecycle (transactional outbox)
+
+1. A business change and a row in `notification_outbox` are committed in the same transaction.
+2. Beat triggers the dispatcher every 10 seconds.
+3. The worker claims a due row and sends the email with no row lock held.
+4. The row becomes `sent`, `skipped` (no longer true) or `failed`.
+
+- A unique `dedupe_key` allows one row per business fact.
+- Temporary failures are retried with a doubling delay (30 seconds up to 1 hour), 8 attempts at most.
+- Emails older than 2 days are skipped.
+- Sent and skipped rows are deleted after 90 days.
+- Delivery is **at least once**: a crash between sending and saving can repeat an email.
+
+### Email
+
+Templates are in `app/templates/email/` (HTML and plain text). The booking confirmation email also
+covers payment success and ticket delivery, with the tickets attached as a PDF.
+
+For local testing:
+
+```powershell
+pip install aiosmtpd
+python -m aiosmtpd -n -l localhost:1025
+```
+
+Set `EMAIL_ENABLED=true`, `SMTP_HOST=localhost`, `SMTP_PORT=1025`, `SMTP_SECURITY=none`.
+For a real provider, use `starttls` or `ssl` and keep the credentials in `.env`.
+Test it with `python -m scripts.send_test_email you@example.com`.
+
+### Scheduled tasks
+
+| Task | Every |
+|---|---|
+| Send outbox emails | 10 seconds |
+| Release expired booking holds | 1 minute |
+| Worker heartbeat | 1 minute |
+| Queue event reminders | 5 minutes |
+| Process pending refunds | 5 minutes |
+| Mark ended events completed | 10 minutes |
+| Purge old refresh sessions | 1 day |
+| Purge old outbox rows | 1 day |
+
+Reminder times come from `REMINDER_OFFSETS_HOURS` (for example `168,24`).
+Rescheduling or cancelling an event stops outdated reminders from being sent.
+
+### Analytics
+
+Organizer (own events only), under `/api/v1/organizer/analytics/`:
+`overview`, `revenue`, `bookings`, `events`, `ticket-sales`, `check-ins`.
+
+Administrator (whole platform), under `/api/v1/admin/analytics/`:
+`overview`, `users`, `events`, `revenue`, `bookings`.
+
+Date filters `date_from` and `date_to` are inclusive, in `timezone` (default `Asia/Kolkata`).
+Trends default to about 30 days (by day) or 12 months (by month).
+
+| Metric | Meaning |
+|---|---|
+| `total_events`, `published_events` | Current counts, not date filtered |
+| `total_bookings` | Bookings created in the period |
+| `confirmed_bookings` | Of those, the ones confirmed now |
+| `tickets_sold` (overview) | Quantity on bookings confirmed now, by confirmation date |
+| `gross_paise` | Captured payments for bookings that were confirmed, by capture date. Late payments are excluded |
+| `refunded_paise` | Processed refunds of that revenue, by processing date |
+| `net_paise` | Gross minus refunded |
+| `pending_refunds_paise` | Refunds still owed now, not date filtered |
+| `conversion_percent` | Ever-confirmed bookings ÷ bookings no longer pending |
+| `check_in_percent` | Checked-in tickets ÷ tickets not cancelled |
+| Admin `payments`, `refunds` | All money received and returned, including late payments |
+
+### Rate limits
+
+Exceeding a limit returns `429` with `Retry-After`.
+
+| Action | Default | Counted per |
+|---|---|---|
+| Login | 5 per minute, and 20 per minute | IP + email, and IP |
+| Register | 5 per hour | IP |
+| Refresh, logout | 30 per minute | IP |
+| Create booking, create payment | 10 per minute | User |
+| Validate and check in tickets | 120 per minute | Staff member |
+| Badly signed webhooks | 30 per minute | IP |
+
+Correctly signed webhooks are not limited. If Redis is unavailable, each process counts in its own
+memory, so limits are weaker but still apply. Behind a reverse proxy, start Uvicorn with
+`--forwarded-allow-ips="<proxy address>"`.
+
+### Health and monitoring
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | The process is running |
+| `GET /health/ready` | The database answers |
+| `GET /api/v1/admin/system/status` | Admin only: database, Redis, worker heartbeat, outbox backlog |
+
+Each response carries `X-Request-ID`, and log lines include it (tasks use the task ID).
+Production logs are JSON. Known secret patterns are masked, and exception messages are withheld
+outside development.
+
+### Database changes
+
+Migration `3694c71145dd` adds the `notification_outbox` table and `events.timezone`.
+
+### Known limitations
+
+- Cancelling a large event runs several queries per booking while holding locks.
+- Readiness checks only the database, because Redis is optional for the API.
+- Processed webhook records are not purged.
+- Public title search has no text-search index.
