@@ -11,6 +11,8 @@ from app.services import booking_service, payment_gateway, payment_service, refu
 from app.services.payment_service import SettleKind
 from fastapi.responses import JSONResponse
 
+from app.dependencies.rate_limit import limit_by_user
+
 router = APIRouter(tags=["Payments"])
 
 # The override key in tests is the ORIGINAL get_gateway function, so depend on it directly.
@@ -21,6 +23,7 @@ Gateway = Annotated[payment_gateway.PaymentGateway, Depends(payment_gateway.get_
     "/bookings/{booking_id}/payments",
     response_model=PaymentOrderRead,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[limit_by_user("payment")],
 )
 def create_payment_order(
     booking_id: PathId,

@@ -6,6 +6,8 @@ from app.models.ticket import ScanResult, Ticket
 from app.schemas.ticket import TicketScanRead, TicketScanRequest
 from app.services import checkin_service
 
+from app.dependencies.rate_limit import limit_by_user
+
 router = APIRouter(prefix="/tickets", tags=["Ticket check-in"])
 
 _STATUS_FOR: dict[ScanResult, int] = {
@@ -37,7 +39,7 @@ def _scan_read(ticket: Ticket, result: str) -> TicketScanRead:
     )
 
 
-@router.post("/validate", response_model=TicketScanRead)
+@router.post("/validate", response_model=TicketScanRead, dependencies=[limit_by_user("scan")])
 def validate_ticket(payload: TicketScanRequest, staff: OrganizerOrAdminUser, db: DbSession, response: Response):
     """Would this QR code be accepted? Read-only: the ticket is NOT used up."""
     response.headers["Cache-Control"] = "no-store"
@@ -48,7 +50,7 @@ def validate_ticket(payload: TicketScanRequest, staff: OrganizerOrAdminUser, db:
     return _scan_read(ticket, "valid")
 
 
-@router.post("/check-in", response_model=TicketScanRead)
+@router.post("/check-in", response_model=TicketScanRead, dependencies=[limit_by_user("scan")])
 def check_in_ticket(payload: TicketScanRequest, staff: OrganizerOrAdminUser, db: DbSession, response: Response):
     """Admit one ticket. Atomic: of any number of simultaneous scans, exactly one succeeds."""
     response.headers["Cache-Control"] = "no-store"

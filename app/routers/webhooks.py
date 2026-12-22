@@ -9,6 +9,8 @@ from app.core.config import get_settings
 from app.database.session import SessionLocal
 from app.services import payment_gateway, webhook_service, refund_service
 
+from app.core.rate_limit import enforce
+
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Webhooks"])
 
@@ -43,8 +45,11 @@ async def razorpay_webhook(request: Request):
 
     # Verify the RAW bytes first. Nothing below runs for an unverified request.
     if not payment_gateway.verify_webhook_signature(
-        body, request.headers.get("x-razorpay-signature"), secret.get_secret_value()
+    body, request.headers.get("x-razorpay-signature"), secret.get_secret_value()
     ):
+        identity = request.client.host if request.client else "unknown"
+        enforce("webhook_invalid", identity)
+
         logger.warning("Rejected a webhook with an invalid signature")
         return JSONResponse(status_code=400, content={"detail": "Invalid signature"})
 

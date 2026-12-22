@@ -13,6 +13,9 @@ from app.services.booking_status import InvalidBookingTransitionError
 from app.services import ticket_service
 from app.utils.http import pdf_attachment
 from datetime import UTC, datetime
+from app.dependencies.rate_limit import limit_by_user
+
+
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
 
 
@@ -27,7 +30,7 @@ IdempotencyKey = Annotated[
 ]
 
 
-@router.post("", response_model=BookingRead, status_code=status.HTTP_201_CREATED)
+@router.post("",response_model=BookingRead,status_code=status.HTTP_201_CREATED,dependencies=[limit_by_user("booking")],)
 def create_booking(
     payload: BookingCreate,
     customer: CustomerUser,

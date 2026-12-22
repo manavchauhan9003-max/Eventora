@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 
 from app.database.session import DbSession
@@ -9,6 +9,8 @@ from app.schemas.user import UserRead
 from app.services import auth_service
 
 from app.dependencies.auth import CurrentUser
+
+from app.dependencies.rate_limit import limit_by_ip, limit_login
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -19,7 +21,7 @@ def _no_store(response: Response) -> None:
     response.headers["Pragma"] = "no-cache"
 
 
-@router.post("/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
+@router.post("/register",response_model=UserRead,status_code=status.HTTP_201_CREATED,dependencies=[limit_by_ip("register")],)
 def register(payload: RegisterRequest, db: DbSession):
     """Create a customer account. Role is always `customer`."""
     try:
@@ -36,8 +38,10 @@ def login(
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
     db: DbSession,
     response: Response,
+    request: Request,
 ):
     """Log in with form fields `username` (your email) and `password`."""
+    limit_login(request, form_data.username)
     try:
         tokens = auth_service.login_user(db, form_data.username, form_data.password)
     except auth_service.InvalidCredentialsError:
@@ -56,7 +60,7 @@ def login(
     return tokens
 
 
-@router.post("/refresh", response_model=TokenResponse)
+@router.post("/refresh", response_model=TokenResponse, dependencies=[limit_by_ip("token")])
 def refresh(payload: RefreshRequest, db: DbSession, response: Response):
     """Exchange a refresh token for a new access token and a NEW refresh token."""
     try:
@@ -72,7 +76,7 @@ def refresh(payload: RefreshRequest, db: DbSession, response: Response):
     return tokens
 
 
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, dependencies=[limit_by_ip("token")])
 def logout(payload: RefreshRequest, db: DbSession) -> None:
     """Revoke the given refresh token. Always 204, even for unknown tokens."""
     auth_service.logout(db, payload.refresh_token)

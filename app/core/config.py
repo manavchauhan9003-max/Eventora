@@ -80,6 +80,20 @@ class Settings(BaseSettings):
     email_from_address: EmailStr = "no-reply@eventora.example.com"
     email_from_name: str = "Eventora"
 
+    # Rate limits, written as "requests/seconds".
+    rate_limit_enabled: bool = True
+    rate_limit_login: str = "5/60"  # per address and email
+    rate_limit_login_ip: str = "20/60"
+    rate_limit_register: str = "5/3600"
+    rate_limit_token: str = "30/60"  # refresh and logout
+    rate_limit_booking: str = "10/60"  # per user
+    rate_limit_payment: str = "10/60"  # per user
+    rate_limit_scan: str = "120/60"  # per staff member
+    rate_limit_webhook_invalid: str = "30/60"  # badly signed webhooks only
+
+    # Host names this API answers to, comma-separated. Empty = any.
+    allowed_hosts: str = ""
+
     # Browser origins allowed to call the API, comma-separated. Empty = CORS disabled.
     cors_origins: str = ""
 
@@ -183,7 +197,34 @@ class Settings(BaseSettings):
             raise ValueError("SMTP_SECURITY must be 'starttls' or 'ssl' for this SMTP setup")
         return self
 
-    
+    @field_validator(
+        "rate_limit_login", "rate_limit_login_ip", "rate_limit_register", "rate_limit_token",
+        "rate_limit_booking", "rate_limit_payment", "rate_limit_scan",
+        "rate_limit_webhook_invalid",
+    )
+    @classmethod
+    def _check_rate_limit(cls, value: str) -> str:
+        parts = value.split("/")
+        if len(parts) != 2 or not all(part.strip().isdecimal() and int(part) > 0 for part in parts):
+            raise ValueError('A rate limit must look like "10/60" (requests/seconds)')
+        return value
+
+    def rate_limit(self, bucket: str) -> tuple[int, int]:
+        count, seconds = getattr(self, f"rate_limit_{bucket}").split("/")
+        return int(count), int(seconds)
+
+    @property
+    def allowed_host_list(self) -> list[str]:
+        return [part.strip() for part in self.allowed_hosts.split(",") if part.strip()]
+
+    @model_validator(mode="after")
+    def _check_production_safety(self) -> "Settings":
+        if self.environment == "production":
+            if self.debug:
+                raise ValueError("DEBUG must be false in production")
+            if self.secret_key.get_secret_value() == self.qr_signing_key.get_secret_value():
+                raise ValueError("SECRET_KEY and QR_SIGNING_KEY must be different")
+        return self
     @field_validator("cors_origins")
     @classmethod
     def _cors_origins_are_explicit(cls, value: str) -> str:

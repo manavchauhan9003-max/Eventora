@@ -5,17 +5,29 @@ from app.core.error_handlers import register_error_handlers
 from app.routers import admin, admin_events, auth, categories, events, system, ticket_type, bookings, payments, webhooks, admin_refunds, tickets, ticket_scan,event_tickets,admin_tickets,organizer_analytics, admin_analytics
 from app.core.cors import configure_cors
 
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from app.core.security_headers import SecurityHeadersMiddleware
+
+
 settings = get_settings()
+production = settings.environment == "production"
 
 app = FastAPI(
     title=settings.app_name,
     description="Event booking and management platform for customers, organizers and administrators.",
     version="0.1.0",
     debug=settings.debug and settings.environment == "development",
+    # The interactive docs describe every endpoint: not for the public internet.
+    docs_url=None if production else "/docs",
+    redoc_url=None if production else "/redoc",
+    openapi_url=None if production else "/openapi.json",
 )
 
 register_error_handlers(app)
 configure_cors(app, settings.cors_origin_list)
+if settings.allowed_host_list:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_host_list)
+app.add_middleware(SecurityHeadersMiddleware, hsts=production)  # added last = outermost
 
 app.include_router(system.router)
 app.include_router(auth.router, prefix="/api/v1")

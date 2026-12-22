@@ -12,5 +12,5 @@ def configure_cors(app: FastAPI, origins: list[str]) -> None:
         allow_credentials=False,  # bearer tokens in a header, never cookies
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
-        expose_headers=["Idempotent-Replay"],
+        expose_headers=["Idempotent-Replay", "Retry-After"],
     )
