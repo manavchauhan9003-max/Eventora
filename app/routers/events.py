@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query, Response, status, BackgroundTasks
 
 from app.database.session import DbSession
-from app.schemas.common import PathId
+from app.schemas.common import PathId, PageNumber, PageSize
 from app.dependencies.auth import OptionalUser, OrganizerOrAdminUser, OrganizerUser
 from app.models.event import EventStatus
 from app.schemas.common import Page, PathId,MAX_DB_INT
@@ -51,8 +51,8 @@ def list_events(
     date_to: Annotated[AwareDatetime | None, Query()] = None,
     sort_by: Literal["start_datetime", "created_at"] = "start_datetime",
     order: Literal["asc", "desc"] = "asc",
-    page: Annotated[int, Query(ge=1)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    page: PageNumber = 1,
+    page_size: PageSize = 20,
 ):
     """Public catalogue: published, upcoming events. No login needed."""
     try:
@@ -75,8 +75,8 @@ def list_events(
 def list_my_events(
     organizer: OrganizerUser,
     db: DbSession,
-    page: Annotated[int, Query(ge=1)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    page: PageNumber = 1,
+    page_size: PageSize = 20,
     status_filter: Annotated[EventStatus | None, Query(alias="status")] = None,
 ):
     """The organizer's own events (any status), newest first."""

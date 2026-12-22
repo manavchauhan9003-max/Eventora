@@ -6,7 +6,7 @@ from app.database.session import DbSession
 from app.dependencies.auth import require_role
 from app.models.payment import RefundStatus
 from app.models.user import UserRole
-from app.schemas.common import Page
+from app.schemas.common import Page, PageNumber, PageSize
 from app.schemas.payment import RefundRead
 from app.services import refund_service
 
@@ -20,8 +20,8 @@ router = APIRouter(
 @router.get("", response_model=Page[RefundRead])
 def list_refunds(
     db: DbSession,
-    page: Annotated[int, Query(ge=1)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    page: PageNumber = 1,
+    page_size: PageSize = 20,
     status_filter: Annotated[RefundStatus | None, Query(alias="status")] = None,
 ):
     """Every refund, newest first. Filter by `status=failed` to find ones needing attention."""

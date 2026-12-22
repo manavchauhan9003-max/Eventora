@@ -33,11 +33,15 @@ class Settings(BaseSettings):
     postgres_port: int = Field(default=5432, ge=1, le=65535)
     postgres_db: str
 
+    # Connection pool, per process (the API and each worker have their own).
+    db_pool_size: int = Field(default=5, ge=1, le=50)
+    db_max_overflow: int = Field(default=10, ge=0, le=50)
+    db_pool_timeout: int = Field(default=30, ge=1, le=120)
+
     # JWT
     secret_key: SecretStr
     jwt_algorithm: Literal["HS256"] = "HS256"
     jwt_issuer: str = "eventora"
-    access_token_expire_minutes: int = Field(default=15, ge=1, le=1440)
     access_token_expire_minutes: int = Field(default=15, ge=1, le=1440)
     refresh_token_expire_days: int = Field(default=7, ge=1, le=90)
 

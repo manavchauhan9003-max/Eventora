@@ -56,6 +56,7 @@ celery_app.conf.beat_schedule = {
     "process-pending-refunds": _every("cleanup.process_refunds", 300),
     "complete-ended-events": _every("cleanup.complete_events", 600),
     "purge-old-refresh-sessions": _every("cleanup.purge_sessions", 86_400),
+    "purge-old-outbox-rows": _every("cleanup.purge_outbox", 86_400),
 }
 
 

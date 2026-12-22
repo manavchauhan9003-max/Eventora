@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from app.database.session import DbSession
 from app.dependencies.auth import OrganizerOrAdminUser
 from app.models.ticket import TicketDisplayStatus
-from app.schemas.common import Page, PathId
+from app.schemas.common import Page, PathId, PageNumber, PageSize
 from app.schemas.ticket import CheckInStatsRead, OrganizerTicketRead, ScanLogRead
 from app.services import ticket_report_service
 from app.services.event_service import EventNotFoundError
@@ -22,8 +22,8 @@ def list_event_tickets(
     event_id: PathId,
     staff: OrganizerOrAdminUser,
     db: DbSession,
-    page: Annotated[int, Query(ge=1)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    page: PageNumber = 1,
+    page_size: PageSize = 20,
     status_filter: Annotated[TicketDisplayStatus | None, Query(alias="status")] = None,
 ):
     """Tickets of your own event (admins: any event). Shows no buyer information."""
@@ -51,8 +51,8 @@ def event_check_in_history(
     event_id: PathId,
     staff: OrganizerOrAdminUser,
     db: DbSession,
-    page: Annotated[int, Query(ge=1)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    page: PageNumber = 1,
+    page_size: PageSize = 20,
 ):
     """Every scan at this event, newest first: successful and refused."""
     try:

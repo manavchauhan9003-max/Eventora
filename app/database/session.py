@@ -12,9 +12,9 @@ settings = get_settings()
 engine = create_engine(
     settings.database_url,
     pool_pre_ping=True,   # test a connection before lending it out
-    pool_size=5,          # connections kept open permanently
-    max_overflow=10,      # extra temporary connections under load
-    pool_timeout=30,      # seconds to wait for a free connection
+    pool_size=settings.db_pool_size,        # connections kept open
+    max_overflow=settings.db_max_overflow,  # extra ones under load
+    pool_timeout=settings.db_pool_timeout,  # seconds to wait for one
     pool_recycle=1800,    # replace connections older than 30 minutes
 )
 

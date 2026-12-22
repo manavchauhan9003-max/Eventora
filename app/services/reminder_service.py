@@ -37,21 +37,20 @@ def _references(
     return {owner: ", ".join(refs) for owner, refs in found.items()}
 
 
-def _queue(db: Session, event: Event, email_type: EmailType, customer_id: int,
-           references: str, key: str) -> None:
-    outbox_repository.add_once(
-        db,
-        email_type=email_type.value,
-        dedupe_key=key,
-        user_id=customer_id,
-        context={
+def _row(email_type: EmailType, event: Event, customer_id: int,
+         references: str, key: str) -> dict:
+    return {
+        "email_type": email_type.value,
+        "dedupe_key": key,
+        "user_id": customer_id,
+        "context": {
             **notification_service._event_context(event),
             "booking_reference": references,
             # Used at send time to check that the email is still true.
             "event_id": str(event.id),
             "start_ts": str(int(event.start_datetime.timestamp())),
         },
-    )
+    }
 
 
 def queue_due_reminders(db: Session, now: datetime) -> int:
@@ -74,9 +73,11 @@ def queue_due_reminders(db: Session, now: datetime) -> int:
             db, event.id, confirmed_by=event.start_datetime - timedelta(hours=offset)
         )
         start_ts = int(event.start_datetime.timestamp())
-        for customer_id, references in holders.items():
-            _queue(db, event, EmailType.EVENT_REMINDER, customer_id, references,
-                   f"reminder:{event.id}:{customer_id}:{offset}:{start_ts}")
+        outbox_repository.add_many_once(db, [
+            _row(EmailType.EVENT_REMINDER, event, customer_id, references,
+                 f"reminder:{event.id}:{customer_id}:{offset}:{start_ts}")
+            for customer_id, references in holders.items()
+        ])
         customers += len(holders)
         db.commit()  # one event at a time keeps transactions short
     return customers
@@ -84,9 +85,11 @@ def queue_due_reminders(db: Session, now: datetime) -> int:
 
 def notify_rescheduled(db: Session, event: Event, now: datetime) -> None:
     """The caller holds the event lock and commits."""
-    for customer_id, references in _references(db, event.id).items():
-        _queue(db, event, EmailType.EVENT_RESCHEDULED, customer_id, references,
-               f"rescheduled:{event.id}:{customer_id}:{now.isoformat()}")
+    outbox_repository.add_many_once(db, [
+        _row(EmailType.EVENT_RESCHEDULED, event, customer_id, references,
+             f"rescheduled:{event.id}:{customer_id}:{now.isoformat()}")
+        for customer_id, references in _references(db, event.id).items()
+    ])
 
 
 def current_context(db: Session, row: NotificationOutbox, user: User) -> dict | None:

@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Header, HTTPException, Query, Response, status, BackgroundTasks
 
 from app.database.session import DbSession
-from app.schemas.common import PathId
+from app.schemas.common import PathId, PageNumber, PageSize
 from app.dependencies.auth import CustomerUser
 from app.schemas.booking import BookingCreate, BookingRead
 from app.schemas.common import Page, PathId 
@@ -79,8 +79,8 @@ def create_booking(
 def list_my_bookings(
     customer: CustomerUser,
     db: DbSession,
-    page: Annotated[int, Query(ge=1)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    page: PageNumber = 1,
+    page_size: PageSize = 20,
 ):
     """Your own bookings, newest first."""
     bookings, total = booking_service.list_customer_bookings(db, customer, page, page_size)

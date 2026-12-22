@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.database.session import DbSession
-from app.schemas.common import PathId
+from app.schemas.common import PathId, PageNumber, PageSize
 from app.dependencies.auth import AdminUser, require_role
 from app.models.event import EventStatus
 from app.models.user import UserRole
@@ -40,8 +40,8 @@ def _page(events, total: int, page: int, page_size: int) -> Page[AdminEventRead]
 @router.get("", response_model=Page[AdminEventRead])
 def list_all_events(
     db: DbSession,
-    page: Annotated[int, Query(ge=1)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    page: PageNumber = 1,
+    page_size: PageSize = 20,
     status_filter: Annotated[EventStatus | None, Query(alias="status")] = None,
 ):
     """Every event, any status, newest first."""
@@ -52,8 +52,8 @@ def list_all_events(
 @router.get("/pending", response_model=Page[AdminEventRead])
 def list_pending_events(
     db: DbSession,
-    page: Annotated[int, Query(ge=1)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    page: PageNumber = 1,
+    page_size: PageSize = 20,
 ):
     """Review queue: events awaiting approval, oldest submission first."""
     events, total = event_service.list_pending(db, page, page_size)

@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Query, status
 
-from app.schemas.common import MAX_DB_INT
+from app.schemas.common import MAX_DB_INT, PageNumber, PageSize  # noqa: F401  (re-exported)
 from app.schemas.event import TimezoneName
 from app.services.analytics_service import (
     AnalyticsEventNotFoundError,
@@ -28,8 +28,7 @@ def get_period(
 
 PeriodParams = Annotated[Period, Depends(get_period)]
 EventFilter = Annotated[int | None, Query(gt=0, le=MAX_DB_INT)]
-PageNumber = Annotated[int, Query(ge=1, le=100_000)]
-PageSize = Annotated[int, Query(ge=1, le=100)]
+
 
 def run_report(function, *args):
     """Turn the service's errors into HTTP responses."""

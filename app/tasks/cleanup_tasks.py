@@ -3,14 +3,15 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from app.database.session import SessionLocal
-from app.repositories import event_repository, refresh_session_repository
+from app.repositories import event_repository, outbox_repository, refresh_session_repository
 from app.services import booking_service, refund_service
 from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
 SESSION_RETENTION = timedelta(days=30)  # kept after expiry, for investigating problems
-
+# Must stay longer than the largest reminder offset (30 days), or a reminder could be sent twice.
+OUTBOX_RETENTION = timedelta(days=90)
 
 @celery_app.task(name="cleanup.expire_holds")
 def expire_holds() -> int:
@@ -42,4 +43,12 @@ def purge_sessions() -> int:
         )
         db.commit()
     logger.info("Deleted %s old refresh session(s)", count)
+    return count
+
+@celery_app.task(name="cleanup.purge_outbox")
+def purge_outbox() -> int:
+    with SessionLocal() as db:
+        count = outbox_repository.delete_finished_before(db, datetime.now(UTC) - OUTBOX_RETENTION)
+        db.commit()
+    logger.info("Deleted %s old outbox row(s)", count)
     return count

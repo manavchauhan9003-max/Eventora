@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 
 from app.dependencies.auth import CustomerUser
 from app.database.session import DbSession
-from app.schemas.common import MAX_DB_INT, Page, PathId
+from app.schemas.common import MAX_DB_INT, Page, PathId, PageNumber, PageSize
 from app.schemas.ticket import TicketRead
 from app.services import ticket_service
 from app.utils.http import pdf_attachment
@@ -23,8 +23,8 @@ _NOT_DOWNLOADABLE = HTTPException(
 def list_my_tickets(
     customer: CustomerUser,
     db: DbSession,
-    page: Annotated[int, Query(ge=1)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    page: PageNumber = 1,
+    page_size: PageSize = 20,
     booking_id: Annotated[int | None, Query(gt=0, le=MAX_DB_INT)] = None,
 ):
     """Your own tickets, newest booking first. Optionally only those of one booking."""
