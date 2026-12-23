@@ -1,4 +1,4 @@
-import { api, clearTokens, getStoredRefreshToken, storeTokens } from './client';
+import { API_V1_BASE_URL, api, clearTokens, getStoredRefreshToken, storeTokens } from './client';
 import type { RegisterRequest, TokenResponse, UserRead } from '@/types/api';
 
 export async function register(payload: RegisterRequest): Promise<UserRead> {
@@ -12,6 +12,16 @@ export async function login(email: string, password: string): Promise<TokenRespo
   const { data } = await api.post<TokenResponse>('/auth/login', form, {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
   });
+  storeTokens(data);
+  return data;
+}
+
+export function getGoogleStartUrl(): string {
+  return `${API_V1_BASE_URL}/auth/google/start`;
+}
+
+export async function exchangeGoogleCode(code: string): Promise<TokenResponse> {
+  const { data } = await api.post<TokenResponse>('/auth/google/exchange', { code });
   storeTokens(data);
   return data;
 }

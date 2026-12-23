@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { toast } from 'sonner';
 import { Check, Lock, ShieldCheck, Ticket } from 'lucide-react';
 import { useAuth } from '@/features/auth/AuthContext';
+import { GoogleAuthSection } from './GoogleAuthSection';
 import { Input } from '@/components/ui/FormControls';
 import { Button } from '@/components/ui/Button';
 import { ErrorBanner } from '@/components/ui/Feedback';
@@ -30,6 +31,7 @@ export function RegisterPage() {
   const { register: registerAccount, login, isAuthenticated, user } = useAuth();
   const navigate = useNavigate();
   const [serverError, setServerError] = useState<string | null>(null);
+  const [isGoogleRedirecting, setIsGoogleRedirecting] = useState(false);
 
   const {
     register,
@@ -73,8 +75,9 @@ export function RegisterPage() {
             Create your account
           </h1>
           <p className="mt-1.5 text-sm text-[#5B546D]">
-            New accounts start as <span className="font-semibold text-[#161224]">Customer</span>.
-            Admins can promote organizers anytime.
+            Sign up with email or Google — new accounts start as{' '}
+            <span className="font-semibold text-[#161224]">Customer</span>. Admins can promote
+            organizers anytime.
           </p>
 
           {serverError && <ErrorBanner message={serverError} className="mt-5" />}
@@ -126,10 +129,26 @@ export function RegisterPage() {
               ))}
             </ul>
 
-            <Button type="submit" fullWidth size="lg" loading={isSubmitting} className="mt-2">
+            <Button
+              type="submit"
+              fullWidth
+              size="lg"
+              loading={isSubmitting}
+              disabled={isGoogleRedirecting}
+              className="mt-2"
+            >
               Create account
             </Button>
           </form>
+
+          <GoogleAuthSection
+            loading={isGoogleRedirecting}
+            disabled={isSubmitting}
+            onStart={() => {
+              setServerError(null);
+              setIsGoogleRedirecting(true);
+            }}
+          />
 
           <p className="mt-6 text-center text-sm text-[#5B546D]">
             Already have an account?{' '}

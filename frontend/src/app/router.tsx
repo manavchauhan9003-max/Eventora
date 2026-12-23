@@ -9,6 +9,7 @@ import { useAuth } from '@/features/auth/AuthContext';
 // Keep public entry pages eager for instant first paint; lazy-load heavy dashboards & scanner.
 import { LoginPage } from '@/pages/auth/LoginPage';
 import { RegisterPage } from '@/pages/auth/RegisterPage';
+import { GoogleCallbackPage } from '@/pages/auth/GoogleCallbackPage';
 import { EventsCatalogPage } from '@/pages/events/EventsCatalogPage';
 import { EventDetailPage } from '@/pages/events/EventDetailPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
@@ -88,6 +89,7 @@ function StaffDashboardShell() {
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
   { path: '/register', element: <RegisterPage /> },
+  { path: '/auth/google/callback', element: <GoogleCallbackPage /> },
 
   // Public + Customer routes
   {

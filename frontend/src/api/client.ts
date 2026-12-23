@@ -2,6 +2,7 @@ import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import type { TokenResponse } from '@/types/api';
 
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
+export const API_V1_BASE_URL = `${BASE_URL}/api/v1`;
 const REFRESH_TOKEN_KEY = 'eventora_refresh_token';
 
 // Access token lives ONLY in memory (never written to localStorage/sessionStorage).
@@ -48,14 +49,14 @@ export function registerSessionExpiredHandler(handler: () => void): void {
 }
 
 export const api = axios.create({
-  baseURL: `${BASE_URL}/api/v1`,
+  baseURL: API_V1_BASE_URL,
   // Allow enough headroom if Redis is down on Windows while backend circuit-breaker trips.
   timeout: 35_000,
 });
 
 // Separate bare client for refresh so interceptors never recurse.
 const refreshClient = axios.create({
-  baseURL: `${BASE_URL}/api/v1`,
+  baseURL: API_V1_BASE_URL,
   timeout: 35_000,
 });
 
@@ -102,7 +103,10 @@ api.interceptors.response.use(
     const url = original?.url || '';
 
     const isAuthRoute =
-      url.includes('/auth/login') || url.includes('/auth/register') || url.includes('/auth/refresh');
+      url.includes('/auth/login') ||
+      url.includes('/auth/register') ||
+      url.includes('/auth/refresh') ||
+      url.includes('/auth/google/exchange');
 
     if (status === 401 && original && !original._retried && !isAuthRoute && getStoredRefreshToken()) {
       original._retried = true;
