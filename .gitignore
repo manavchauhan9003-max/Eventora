@@ -29,3 +29,6 @@ htmlcov/
 
 # Celery beat's local schedule file
 celerybeat-schedule*
+
+# Local uploaded event banners
+uploads/

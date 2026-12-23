@@ -7,6 +7,7 @@ from app.models.event import Event, EventStatus
 from app.models.user import User, UserRole
 from app.repositories import category_repository, event_repository, ticket_type_repository
 from app.schemas.event import EventCreate, EventUpdate
+from app.utils import banner_storage
 from app.utils.slug import slugify
 from app.services import booking_service, notification_service, reminder_service
 from datetime import UTC, datetime
@@ -35,6 +36,10 @@ class EventNotEditableError(Exception):
 
 class EventNotDeletableError(Exception):
     """Only draft and rejected events can be deleted."""
+
+
+class EventBannerNotEditableError(Exception):
+    """Cancelled or completed events cannot have their banner changed."""
 
 
 class EventValidationError(Exception):
@@ -137,8 +142,48 @@ def delete_event(db: Session, organizer: User, event_id: int) -> None:
     event = _get_owned(db, organizer, event_id)
     if event.status not in DELETABLE_STATUSES:
         raise EventNotDeletableError
+    old_banner = event.banner_image_url
     event_repository.delete(db, event)
     db.commit()
+    banner_storage.delete_local_banner(old_banner)
+
+
+_BANNER_LOCKED_STATUSES = frozenset({EventStatus.CANCELLED, EventStatus.COMPLETED})
+
+
+def update_event_banner_url(
+    db: Session, organizer: User, event_id: int, banner_url: str | None
+) -> Event:
+    """Allow owners to add, replace, or remove the banner photo of any active event."""
+    event = _get_owned(db, organizer, event_id)
+    if event.status in _BANNER_LOCKED_STATUSES:
+        raise EventBannerNotEditableError
+    old_banner = event.banner_image_url
+    event.banner_image_url = banner_url
+    db.commit()
+    if old_banner != banner_url:
+        banner_storage.delete_local_banner(old_banner)
+    return event
+
+
+def replace_event_banner_file(
+    db: Session, organizer: User, event_id: int, raw_bytes: bytes
+) -> Event:
+    """Validate and save an uploaded banner photo for any active owned event."""
+    event = _get_owned(db, organizer, event_id)
+    if event.status in _BANNER_LOCKED_STATUSES:
+        raise EventBannerNotEditableError
+    new_url = banner_storage.save_banner_image(raw_bytes)
+    old_banner = event.banner_image_url
+    event.banner_image_url = new_url
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        banner_storage.delete_local_banner(new_url)
+        raise
+    banner_storage.delete_local_banner(old_banner)
+    return event
 
 def _now() -> datetime:
     return datetime.now(UTC)

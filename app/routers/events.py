@@ -1,6 +1,7 @@
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Response, status, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import FileResponse
 
 from app.database.session import DbSession
 from app.schemas.common import PathId, PageNumber, PageSize
@@ -8,6 +9,7 @@ from app.dependencies.auth import OptionalUser, OrganizerOrAdminUser, OrganizerU
 from app.models.event import EventStatus
 from app.schemas.common import Page, PathId,MAX_DB_INT
 from app.schemas.event import (
+    EventBannerUpdate,
     EventCreate,
     EventRead,
     EventReschedule,
@@ -16,6 +18,7 @@ from app.schemas.event import (
 )
 from app.services import event_service, refund_service
 from app.services.event_status import InvalidTransitionError
+from app.utils import banner_storage
 from pydantic import AwareDatetime
 
 
@@ -70,7 +73,23 @@ def list_events(
     page_size=page_size,
     )
 
-# IMPORTANT: static path declared BEFORE "/{event_id}", or "my-events" is read as an ID.
+# IMPORTANT: static paths declared BEFORE "/{event_id}", or they are read as an ID.
+@router.get("/banners/{filename}", response_class=Response)
+def get_event_banner(filename: str):
+    """Serve an uploaded event banner image."""
+    path = banner_storage.resolve_banner_path(filename)
+    if path is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Banner not found")
+    return FileResponse(
+        path,
+        media_type="image/webp",
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.get("/my-events", response_model=Page[EventRead])
 def list_my_events(
     organizer: OrganizerUser,
@@ -115,6 +134,61 @@ def update_event(event_id: PathId, payload: EventUpdate, organizer: OrganizerUse
         raise _bad_category()
     except event_service.EventValidationError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
+    return EventRead.model_validate(event)
+
+
+@router.patch("/{event_id}/banner", response_model=EventRead)
+def update_event_banner(
+    event_id: PathId, payload: EventBannerUpdate, organizer: OrganizerUser, db: DbSession
+):
+    """Add, update, or remove the banner image URL of your event (including published events)."""
+    try:
+        event = event_service.update_event_banner_url(
+            db, organizer, event_id, payload.banner_image_url
+        )
+    except event_service.EventNotFoundError:
+        raise _not_found()
+    except event_service.EventBannerNotEditableError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cancelled or completed events cannot have their banner changed",
+        )
+    return EventRead.model_validate(event)
+
+
+@router.post("/{event_id}/banner/upload", response_model=EventRead)
+async def upload_event_banner(
+    event_id: PathId,
+    organizer: OrganizerUser,
+    db: DbSession,
+    file: UploadFile = File(...),
+):
+    """Upload a JPEG, PNG, or WebP banner photo (up to 5 MB) for your event."""
+    if file.content_type not in {"image/jpeg", "image/png", "image/webp"}:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Only JPEG, PNG, and WebP images are supported",
+        )
+    raw = await file.read(banner_storage.MAX_BANNER_BYTES + 1)
+    if len(raw) > banner_storage.MAX_BANNER_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Banner image must be 5 MB or smaller",
+        )
+    try:
+        event = event_service.replace_event_banner_file(db, organizer, event_id, raw)
+    except event_service.EventNotFoundError:
+        raise _not_found()
+    except event_service.EventBannerNotEditableError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cancelled or completed events cannot have their banner changed",
+        )
+    except banner_storage.InvalidBannerImageError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        )
     return EventRead.model_validate(event)
 
 
