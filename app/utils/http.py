@@ -12,3 +12,15 @@ def pdf_attachment(content: bytes, filename: str) -> Response:
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+def png_inline(content: bytes) -> Response:
+    """An inline QR PNG that browsers and proxies must not cache or sniff."""
+    return Response(
+        content=content,
+        media_type="image/png",
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

@@ -81,7 +81,7 @@ def clean_db(migrated_database: None) -> None:
     with engine.begin() as connection:
         connection.execute(
             text(
-        "TRUNCATE users, refresh_sessions, categories, events, ticket_types, "
+        "TRUNCATE users, oauth_accounts, oauth_flows, refresh_sessions, categories, events, ticket_types, "
         "bookings, booking_items, payments, refunds, payment_webhook_events, "
         "tickets, ticket_scan_logs, notification_outbox RESTART IDENTITY CASCADE"
         )

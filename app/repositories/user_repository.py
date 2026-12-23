@@ -1,7 +1,7 @@
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models.user import User
+from app.models.user import User, UserRole
 
 
 def get_by_email(db: Session, email: str) -> User | None:
@@ -17,3 +17,30 @@ def add(db: Session, user: User) -> User:
 
 def get_by_id(db: Session, user_id: int) -> User | None:
     return db.get(User, user_id)
+
+
+def list_users(
+    db: Session,
+    *,
+    q: str | None = None,
+    role: UserRole | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[User], int]:
+    """Paginated admin listing with optional name/email search and role filter."""
+    stmt = select(User)
+    if q:
+        pattern = f"%{q.strip()}%"
+        stmt = stmt.where(or_(User.full_name.ilike(pattern), User.email.ilike(pattern)))
+    if role is not None:
+        stmt = stmt.where(User.role == role)
+
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = list(
+        db.scalars(
+            stmt.order_by(User.created_at.desc(), User.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    )
+    return rows, total

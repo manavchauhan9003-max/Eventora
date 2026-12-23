@@ -13,20 +13,46 @@ from datetime import UTC, datetime
 from app.core.config import get_settings
 from app.core.request_context import request_id_var
 
-_SECRETS = [
-    re.compile(r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*"),  # a JWT
-    re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/=-]+"),
-    re.compile(r"rzp_(?:live|test)_[A-Za-z0-9]+"),                           # Razorpay key id
-    re.compile(r"(?i)\b(password|passwd|secret|token|signature)=\S+"),
-]
+_SECRET_KEYS = (
+    r"smtp_password|postgres_password|password|passwd"
+    r"|client_secret|secret_key|key_secret|webhook_secret"
+    r"|razorpay_key_secret|razorpay_webhook_secret|qr_signing_key|secret"
+    r"|api_key|apikey|x-api-key"
+    r"|refresh_token|access_token|id_token|token"
+    r"|x-razorpay-signature|signature"
+    r"|authorization|set-cookie|cookie"
+    r"|code_verifier|code|nonce"
+)
+
+_JWT_PATTERN = re.compile(r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*")
+_AUTH_SCHEME_PATTERN = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+")
+_RAZORPAY_KEY_ID_PATTERN = re.compile(r"rzp_(?:live|test)_[A-Za-z0-9]+")
+_DSN_PASSWORD_PATTERN = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^:\s/@]*:)[^@\s/]+(@)")
+_COOKIE_HEADER_PATTERN = re.compile(r"(?i)(?<!\w)(set-cookie|cookie)(\s*[:=]\s*)(?![\"'])([^\r\n]+)")
+_KV_SECRET_PATTERN = re.compile(
+    rf"""(?i)(?<!\w)(["']?(?:{_SECRET_KEYS})["']?\s*[:=]\s*)"""
+    r"""(?!["']?(?:bearer|basic)\s+\*\*\*)"""
+    r"""(?:("(?:\\.|[^"\\])*")|('(?:\\.|[^'\\])*')|([^\s&"',}\]]+))"""
+)
 _HANDLER_MARK = "_eventora_handler"
 
 
+def _scrub_kv(match: re.Match[str]) -> str:
+    prefix = match.group(1)
+    if match.group(2) is not None:
+        return f'{prefix}"***"'
+    if match.group(3) is not None:
+        return f"{prefix}'***'"
+    return f"{prefix}***"
+
+
 def scrub(text: str) -> str:
-    for pattern in _SECRETS:
-        text = pattern.sub(
-            lambda m: f"{m.group(1)}=***" if m.lastindex else "***", text
-        )
+    text = _JWT_PATTERN.sub("***", text)
+    text = _AUTH_SCHEME_PATTERN.sub(lambda m: f"{m.group(1)} ***", text)
+    text = _RAZORPAY_KEY_ID_PATTERN.sub("***", text)
+    text = _DSN_PASSWORD_PATTERN.sub(r"\1***\2", text)
+    text = _COOKIE_HEADER_PATTERN.sub(r"\1\2***", text)
+    text = _KV_SECRET_PATTERN.sub(_scrub_kv, text)
     return text
 
 
@@ -99,3 +125,5 @@ def configure_logging(level: str | int | None = None) -> None:
         logger.handlers.clear()
         logger.propagate = True
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)  # it prints query strings
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)

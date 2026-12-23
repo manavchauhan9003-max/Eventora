@@ -149,6 +149,14 @@ class AdminEventRead(EventRead):
     reviewed_by_id: int | None
     reviewed_at: AwareDatetime | None
 
+class EventBannerUpdate(BaseModel):
+    """Update or clear only an event's banner image URL."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    banner_image_url: BannerUrl | None
+
+
 class EventReschedule(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

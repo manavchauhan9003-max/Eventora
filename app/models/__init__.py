@@ -10,6 +10,7 @@ from app.models.payment import (  # noqa: F401
     RefundStatus,
     WebhookEventStatus,
 )
+from app.models.oauth_account import OAuthAccount, OAuthFlow  # noqa: F401
 from app.models.refresh_session import RefreshSession  # noqa: F401
 from app.models.ticket_type import TicketType  # noqa: F401
 from app.models.user import User, UserRole  # noqa: F401

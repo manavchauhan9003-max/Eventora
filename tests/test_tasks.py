@@ -52,3 +52,11 @@ def test_safety_settings_and_schedule():
     for entry in conf.beat_schedule.values():
         assert entry["task"] in celery_app.tasks
         assert entry["options"]["expires"] > 0
+
+
+def test_purge_oauth_flows_is_scheduled_hourly():
+    entry = celery_app.conf.beat_schedule["purge-expired-oauth-flows"]
+    assert entry["task"] == "cleanup.purge_oauth_flows"
+    assert entry["schedule"] == 3_600
+    assert entry["options"]["expires"] == 3_600
+    assert entry["task"] in celery_app.tasks

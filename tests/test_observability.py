@@ -73,6 +73,88 @@ def test_secrets_are_masked():
     assert jwt not in text and "AbC123" not in text and SECRET not in text
 
 
+def test_oauth_codes_and_tokens_are_masked():
+    raw = (
+        f"/callback?code={SECRET}&code_verifier=pkce-{SECRET}"
+        f" refresh_token=rt-{SECRET} access_token=at-{SECRET} id_token=it-{SECRET}"
+        f" nonce=n-{SECRET}"
+        " status_code=200 error_code=invalid_state"
+    )
+    masked = scrub(raw)
+    assert SECRET not in masked
+    assert "code=***" in masked
+    assert "code_verifier=***" in masked
+    assert "refresh_token=***" in masked
+    assert "access_token=***" in masked
+    assert "id_token=***" in masked
+    assert "nonce=***" in masked
+    # Non-secret keys ending in _code must not be redacted.
+    assert "status_code=200" in masked
+    assert "error_code=invalid_state" in masked
+
+
+def test_quoted_json_dict_and_header_secrets_are_masked():
+    samples = [
+        (f'password="{SECRET} with spaces"', 'password="***"'),
+        (f"access_token='{SECRET}'", "access_token='***'"),
+        (
+            f'{{"client_secret": "{SECRET}", "api_key": "ak-{SECRET}", '
+            f'"webhook_secret": "wh-{SECRET}", "qr_signing_key": "qr-{SECRET}", '
+            f'"razorpay_key_secret": "rks-{SECRET}", "razorpay_webhook_secret": "rws-{SECRET}", '
+            f'"secret_key": "sk-{SECRET}", "key_secret": "ks-{SECRET}", '
+            f'"smtp_password": "sp-{SECRET}", "postgres_password": "pp-{SECRET}", '
+            f'"apikey": "ak2-{SECRET}", "error": "invalid_request"}}',
+            '{"client_secret": "***", "api_key": "***", '
+            '"webhook_secret": "***", "qr_signing_key": "***", '
+            '"razorpay_key_secret": "***", "razorpay_webhook_secret": "***", '
+            '"secret_key": "***", "key_secret": "***", '
+            '"smtp_password": "***", "postgres_password": "***", '
+            '"apikey": "***", "error": "invalid_request"}',
+        ),
+        (
+            f"{{'refresh_token': 'rt-{SECRET}', 'nonce': 'n-{SECRET}'}}",
+            "{'refresh_token': '***', 'nonce': '***'}",
+        ),
+        (f"Authorization: Basic {SECRET}", "Authorization: Basic ***"),
+        (f"Authorization: Bearer tok-{SECRET}", "Authorization: Bearer ***"),
+        (f'{{"authorization": "Bearer tok-{SECRET}"}}', '{"authorization": "Bearer ***"}'),
+        (f'{{"authorization": "raw-{SECRET}"}}', '{"authorization": "***"}'),
+        (f"X-API-Key: xak-{SECRET}", "X-API-Key: ***"),
+        (f"X-Razorpay-Signature: sig-{SECRET}", "X-Razorpay-Signature: ***"),
+        (f"Cookie: session={SECRET}; theme=dark\nOther: ok", "Cookie: ***\nOther: ok"),
+        (f"Set-Cookie: session={SECRET}; HttpOnly; Secure", "Set-Cookie: ***"),
+        (f'{{"set-cookie": "session={SECRET}; HttpOnly"}}', '{"set-cookie": "***"}'),
+        (
+            f"postgresql://eventora:{SECRET}@localhost:5432/eventora",
+            "postgresql://eventora:***@localhost:5432/eventora",
+        ),
+        (
+            f"redis://:{SECRET}@localhost:6379/0",
+            "redis://:***@localhost:6379/0",
+        ),
+    ]
+    for raw, expected in samples:
+        masked = scrub(raw)
+        assert SECRET not in masked
+        assert masked == expected
+
+
+def test_non_secret_diagnostics_are_preserved():
+    line = (
+        'GET /api/v1/events -> 200 status_code=200 error_code=invalid_state '
+        'state=pending "error": "invalid_request" key=public_name auth=enabled'
+    )
+    assert scrub(line) == line
+
+
+def test_http_client_loggers_are_quieted():
+    from app.core.logging import configure_logging
+
+    configure_logging()
+    assert logging.getLogger("httpx").level == logging.WARNING
+    assert logging.getLogger("httpcore").level == logging.WARNING
+
+
 @pytest.mark.parametrize("as_json", [True, False])
 def test_exception_messages_are_withheld_outside_development(as_json):
     try:
