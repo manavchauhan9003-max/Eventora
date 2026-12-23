@@ -8,7 +8,7 @@ from app.database.session import DbSession
 from app.schemas.common import MAX_DB_INT, Page, PathId, PageNumber, PageSize
 from app.schemas.ticket import TicketRead
 from app.services import ticket_service
-from app.utils.http import pdf_attachment
+from app.utils.http import pdf_attachment, png_inline
 
 router = APIRouter(prefix="/tickets", tags=["Tickets"])
 
@@ -45,6 +45,18 @@ def get_my_ticket(ticket_id: PathId, customer: CustomerUser, db: DbSession):
     except ticket_service.TicketNotFoundError:
         raise _NOT_FOUND
     return ticket_service.to_read_schema(ticket, datetime.now(UTC))
+
+
+@router.get("/{ticket_id}/qr", response_class=Response, responses={200: {"content": {"image/png": {}}}})
+def get_my_ticket_qr(ticket_id: PathId, customer: CustomerUser, db: DbSession):
+    """Your ticket's signed QR code as a PNG image for quick gate scanning."""
+    try:
+        content = ticket_service.render_ticket_qr_png(db, customer, ticket_id)
+    except ticket_service.TicketNotFoundError:
+        raise _NOT_FOUND
+    except ticket_service.TicketNotDownloadableError:
+        raise _NOT_DOWNLOADABLE
+    return png_inline(content)
 
 
 @router.get("/{ticket_id}/download", response_class=Response, responses={200: {"content": {"application/pdf": {}}}})

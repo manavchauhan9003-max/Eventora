@@ -181,6 +181,14 @@ def render_ticket_pdf(db: Session, customer: User, ticket_id: int, now: datetime
     )
 
 
+def render_ticket_qr_png(db: Session, customer: User, ticket_id: int) -> bytes:
+    """Pure QR image bytes for one customer-owned, non-cancelled ticket."""
+    ticket = get_customer_ticket(db, customer, ticket_id)
+    if ticket.status == TicketStatus.CANCELLED:
+        raise TicketNotDownloadableError
+    return ticket_qr.ticket_qr_png(ticket.ticket_code)
+
+
 def render_booking_pdf(db: Session, customer: User, booking_id: int, now: datetime) -> TicketPdf:
     """All of one booking's usable tickets in a single PDF, one page each."""
     booking = booking_repository.get_by_id(db, booking_id)
