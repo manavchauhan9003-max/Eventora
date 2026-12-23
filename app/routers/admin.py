@@ -1,14 +1,14 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.database.session import DbSession
-from app.schemas.common import PathId
 from app.dependencies.auth import require_role
 from app.models.user import UserRole
-from app.schemas.user import RoleUpdate, UserRead
-from app.services import user_service
-
 from app.schemas.category import CategoryRead, CategoryWrite
-from app.services import category_service
+from app.schemas.common import Page, PageNumber, PageSize, PathId
+from app.schemas.user import RoleUpdate, UserRead
+from app.services import category_service, user_service
 
 # Router-level dependency: EVERY route in this file is admin-only (deny by default).
 router = APIRouter(
@@ -16,6 +16,24 @@ router = APIRouter(
     tags=["Admin"],
     dependencies=[Depends(require_role(UserRole.ADMIN))],
 )
+
+
+@router.get("/users", response_model=Page[UserRead])
+def list_users(
+    db: DbSession,
+    q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+    role: UserRole | None = None,
+    page: PageNumber = 1,
+    page_size: PageSize = 20,
+):
+    """Admin-only user directory with optional name/email search and role filter."""
+    users, total = user_service.list_users(db, q=q, role=role, page=page, page_size=page_size)
+    return Page[UserRead](
+        items=[UserRead.model_validate(u) for u in users],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.patch("/users/{user_id}/role", response_model=UserRead)
@@ -30,6 +48,7 @@ def update_user_role(user_id: PathId, payload: RoleUpdate, db: DbSession):
             status_code=status.HTTP_409_CONFLICT,
             detail="Admin accounts cannot be modified through this endpoint",
         )
+
 
 @router.post(
     "/categories", response_model=CategoryRead, status_code=status.HTTP_201_CREATED
