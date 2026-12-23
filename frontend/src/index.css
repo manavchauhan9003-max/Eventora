@@ -1,0 +1,290 @@
+@import "tailwindcss";
+
+@theme {
+  /* Typography */
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Refined Purple / Lavender SaaS Brand Scale */
+  --color-brand-50: #f6f3ff;
+  --color-brand-100: #f1ecff;
+  --color-brand-200: #d7caff;
+  --color-brand-300: #b9a4ff;
+  --color-brand-400: #9375ff;
+  --color-brand-500: #7c5cff;
+  --color-brand-600: #6d4aff;
+  --color-brand-700: #5b38f5;
+  --color-brand-800: #4828d1;
+
+  /* Neutral Lavender-Tinted Surfaces & Ink */
+  --color-canvas: #faf9fc;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f3f1f7;
+  --color-line: #e6e2ee;
+  --color-line-strong: #d3cde0;
+  --color-ink: #161224;
+  --color-ink-secondary: #5b546d;
+  --color-ink-muted: #847c99;
+
+  /* Map Tailwind indigo references smoothly to our refined violet-lavender brand */
+  --color-indigo-50: #f5f2ff;
+  --color-indigo-100: #ede8ff;
+  --color-indigo-200: #d7caff;
+  --color-indigo-300: #b9a4ff;
+  --color-indigo-400: #9375ff;
+  --color-indigo-500: #7c5cff;
+  --color-indigo-600: #6d4aff;
+  --color-indigo-700: #5b38f5;
+  --color-indigo-800: #4828d1;
+  --color-indigo-900: #361fa0;
+  --color-indigo-950: #21145c;
+
+  /* Subtle elevation shadows */
+  --shadow-bento: 0 1px 2px rgba(22, 18, 36, 0.04), 0 4px 16px rgba(109, 74, 255, 0.03);
+  --shadow-bento-hover: 0 4px 12px rgba(22, 18, 36, 0.06), 0 12px 28px rgba(109, 74, 255, 0.08);
+  --shadow-glass: 0 8px 32px rgba(22, 18, 36, 0.06);
+}
+
+:root {
+  --surface-canvas: #faf9fc;
+  --surface-card: #ffffff;
+  --surface-glass: rgba(255, 255, 255, 0.8);
+  --surface-muted: #f3f1f7;
+  --border-subtle: #e6e2ee;
+  --ink-primary: #161224;
+  --ink-secondary: #5b546d;
+  --ink-muted: #847c99;
+  --accent: #6d4aff;
+  --accent-hover: #5b38f5;
+  --accent-soft: #f1ecff;
+  --accent-border: #d7caff;
+  --ease-saas: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
+    overflow-x: clip;
+  }
+
+  body {
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: clip;
+    min-height: 100dvh;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  button:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
+
+  ::selection {
+    background-color: #ede8ff;
+    color: #361fa0;
+  }
+}
+
+@layer components {
+/* Subtle Glassmorphism chrome (navbars, floating bars, bottom tabs) */
+.glass-chrome {
+  background-color: rgba(255, 255, 255, 0.8);
+  backdrop-filter: saturate(140%) blur(14px);
+  -webkit-backdrop-filter: saturate(140%) blur(14px);
+}
+
+.glass-panel {
+  background-color: rgba(255, 255, 255, 0.72);
+  backdrop-filter: saturate(130%) blur(12px);
+  -webkit-backdrop-filter: saturate(130%) blur(12px);
+  border: 1px solid rgba(230, 226, 238, 0.9);
+  box-shadow: var(--shadow-glass);
+}
+
+/* Restrained single-hue lavender ambient surface wash */
+.ambient-lavender {
+  background-image:
+    radial-gradient(60rem 28rem at 15% -10%, rgba(109, 74, 255, 0.08), transparent 60%),
+    radial-gradient(48rem 24rem at 90% 0%, rgba(147, 117, 255, 0.07), transparent 60%);
+}
+
+/* Crisp Bento card surfaces */
+.bento-card {
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1rem;
+  box-shadow: var(--shadow-bento);
+}
+
+.bento-card-interactive {
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1rem;
+  box-shadow: var(--shadow-bento);
+  transition:
+    transform 200ms var(--ease-saas),
+    box-shadow 200ms var(--ease-saas),
+    border-color 200ms var(--ease-saas);
+}
+
+.bento-card-interactive:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-border);
+  box-shadow: var(--shadow-bento-hover);
+}
+}
+
+/* Smooth tabular digits for prices, timers, KPIs */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Safe-area helpers for native-like mobile chrome */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* Skeleton shimmer */
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(90deg, #f3f1f7 25%, #ebe7f3 50%, #f3f1f7 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.6s ease-in-out infinite;
+}
+
+/* Modal & Bottom-Sheet motion */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fade-in 180ms var(--ease-saas) both;
+}
+
+.animate-sheet-up {
+  animation: sheet-up 240ms var(--ease-saas) both;
+}
+
+.animate-dialog-in {
+  animation: dialog-in 200ms var(--ease-saas) both;
+}
+
+/* Compact chrome adjustments for landscape phones */
+@media (orientation: landscape) and (max-height: 520px) {
+  .landscape-compact-header {
+    height: 3rem !important;
+  }
+  .landscape-compact-nav {
+    padding-top: 0.25rem !important;
+    padding-bottom: max(0.25rem, env(safe-area-inset-bottom)) !important;
+  }
+}
+
+/* Honor reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Clean scrollbars */
+.subtle-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.subtle-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.subtle-scroll::-webkit-scrollbar-thumb {
+  background: #d3cde0;
+  border-radius: 9999px;
+}
+.subtle-scroll::-webkit-scrollbar-thumb:hover {
+  background: #b0a7c4;
+}
+
+/* Hide scrollbars cleanly for horizontal pill carousels */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* html5-qrcode cleaner styling */
+#eventora-qr-reader {
+  border: none !important;
+  overflow: hidden;
+  border-radius: 0.875rem;
+}
+#eventora-qr-reader video {
+  border-radius: 0.875rem;
+  object-fit: cover;
+}
