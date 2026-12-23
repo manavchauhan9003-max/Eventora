@@ -142,8 +142,8 @@ class LiveGoogleOIDCClient:
         return id_token
 
     def _fetch_jwks(self, *, force_refresh: bool = False) -> dict[str, dict[str, Any]]:
-        now = time.monotonic()
         with self._jwks_lock:
+            now = time.monotonic()
             age = now - self._jwks_fetched_at
             if self._jwks_keys and age < JWKS_CACHE_SECONDS:
                 if not force_refresh or age < JWKS_MIN_REFRESH_SECONDS:
@@ -170,7 +170,7 @@ class LiveGoogleOIDCClient:
                 raise GoogleOIDCError("provider_error")
 
             self._jwks_keys = parsed
-            self._jwks_fetched_at = now
+            self._jwks_fetched_at = time.monotonic()
             return self._jwks_keys
 
     def _get_signing_key(self, kid: str) -> Any:
@@ -267,12 +267,51 @@ def verify_google_id_token(
     )
 
 
+_client_cache_lock = threading.Lock()
+_cached_client_key: tuple[str, str, str, float] | None = None
+_cached_client: LiveGoogleOIDCClient | None = None
+
+
+def _clear_live_client_cache() -> None:
+    global _cached_client_key, _cached_client
+    with _client_cache_lock:
+        _cached_client_key = None
+        _cached_client = None
+
+
+def _build_live_client(
+    client_id: str,
+    client_secret: str,
+    redirect_uri: str,
+    timeout_seconds: float,
+) -> LiveGoogleOIDCClient:
+    """Return a cached live client keyed by config without storing raw secret in the key."""
+    global _cached_client_key, _cached_client
+    secret_digest = hashlib.sha256(client_secret.encode("utf-8")).hexdigest()
+    cache_key = (client_id, secret_digest, redirect_uri, timeout_seconds)
+    with _client_cache_lock:
+        if _cached_client is not None and _cached_client_key == cache_key:
+            return _cached_client
+        client = LiveGoogleOIDCClient(
+            client_id=client_id,
+            client_secret=client_secret,
+            redirect_uri=redirect_uri,
+            timeout_seconds=timeout_seconds,
+        )
+        _cached_client_key = cache_key
+        _cached_client = client
+        return client
+
+
+_build_live_client.cache_clear = _clear_live_client_cache  # type: ignore[attr-defined]
+
+
 def get_google_oidc_client() -> GoogleOIDCClient:
-    """FastAPI dependency returning the configured Google OIDC client."""
+    """FastAPI dependency returning the cached configured Google OIDC client."""
     settings = get_settings()
     if not settings.google_oauth_enabled:
         raise GoogleOAuthNotConfiguredError
-    return LiveGoogleOIDCClient(
+    return _build_live_client(
         client_id=settings.google_client_id,  # type: ignore[arg-type]
         client_secret=settings.google_client_secret.get_secret_value(),  # type: ignore[union-attr]
         redirect_uri=settings.google_redirect_uri,  # type: ignore[arg-type]

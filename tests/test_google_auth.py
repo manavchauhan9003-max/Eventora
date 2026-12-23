@@ -732,6 +732,9 @@ def test_get_google_oidc_client_caches_instance_and_jwks(
         first = google_oidc.get_google_oidc_client()
         second = google_oidc.get_google_oidc_client()
         assert first is second
+        assert google_oidc._cached_client_key is not None
+        assert "super-secret-google-client-secret" not in google_oidc._cached_client_key
+        assert first._client_secret == "super-secret-google-client-secret"
 
         token = make_id_token(private_key, kid="cached-kid-1", nonce="nonce-1")
         identity1 = first.verify_id_token(token, expected_nonce="nonce-1")
@@ -744,6 +747,90 @@ def test_get_google_oidc_client_caches_instance_and_jwks(
         get_settings.cache_clear()
         third = google_oidc.get_google_oidc_client()
         assert third is not first
+
+        # Rotating client secret invalidates cache and passes the new raw secret to the client.
+        monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "rotated-secret-value")
+        get_settings.cache_clear()
+        fourth = google_oidc.get_google_oidc_client()
+        assert fourth is not third
+        assert fourth._client_secret == "rotated-secret-value"
+        assert "rotated-secret-value" not in google_oidc._cached_client_key
+    finally:
+        google_oidc._build_live_client.cache_clear()
+        get_settings.cache_clear()
+
+
+def test_jwks_rotation_throttling_expiry_and_fetch_error(
+    google_env, rsa_keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    private_key, public_key, other_private = rsa_keys
+    jwk1 = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(public_key))
+    jwk1["kid"] = "kid-1"
+    jwk2 = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(other_private.public_key()))
+    jwk2["kid"] = "kid-2"
+
+    clock = {"now": 1_000.0}
+    monkeypatch.setattr(google_oidc.time, "monotonic", lambda: clock["now"])
+
+    responses: list[httpx.Response | Exception] = [
+        httpx.Response(200, json={"keys": [jwk1]}, request=httpx.Request("GET", google_oidc.GOOGLE_JWKS_URL)),
+        httpx.Response(200, json={"keys": [jwk2]}, request=httpx.Request("GET", google_oidc.GOOGLE_JWKS_URL)),
+        httpx.Response(200, json={"keys": [jwk2]}, request=httpx.Request("GET", google_oidc.GOOGLE_JWKS_URL)),
+        httpx.ConnectError("network down"),
+    ]
+    calls = 0
+
+    def fake_get(self, url, *args, **kwargs):
+        nonlocal calls
+        assert url == google_oidc.GOOGLE_JWKS_URL
+        result = responses[calls]
+        calls += 1
+        # Advance clock during fetch so _jwks_fetched_at records post-fetch time.
+        clock["now"] += 0.5
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(httpx.Client, "get", fake_get)
+    google_oidc._build_live_client.cache_clear()
+    try:
+        oidc = google_oidc.get_google_oidc_client()
+
+        # 1. Cold fetch populates cache with kid-1 and records post-fetch timestamp (1000.5).
+        token1 = make_id_token(private_key, kid="kid-1", nonce="n1")
+        oidc.verify_id_token(token1, expected_nonce="n1")
+        assert calls == 1
+        assert oidc._jwks_fetched_at == 1_000.5
+
+        # 2. Unknown kid within JWKS_MIN_REFRESH_SECONDS is throttled (no extra HTTP fetch).
+        clock["now"] = 1_000.5 + google_oidc.JWKS_MIN_REFRESH_SECONDS - 1.0
+        token2 = make_id_token(other_private, kid="kid-2", nonce="n2")
+        with pytest.raises(GoogleOIDCError) as exc_info:
+            oidc.verify_id_token(token2, expected_nonce="n2")
+        assert exc_info.value.code == "invalid_token"
+        assert calls == 1
+
+        # 3. Unknown kid once cooldown has elapsed forces a JWKS refresh and succeeds.
+        clock["now"] = 1_000.5 + google_oidc.JWKS_MIN_REFRESH_SECONDS
+        oidc.verify_id_token(token2, expected_nonce="n2")
+        assert calls == 2
+        fetched_after_rotation = oidc._jwks_fetched_at
+        assert fetched_after_rotation == 1_000.5 + google_oidc.JWKS_MIN_REFRESH_SECONDS + 0.5
+
+        # 4. Cache expiry after JWKS_CACHE_SECONDS triggers a refresh.
+        clock["now"] = fetched_after_rotation + google_oidc.JWKS_CACHE_SECONDS
+        oidc.verify_id_token(token2, expected_nonce="n2")
+        assert calls == 3
+        fetched_after_expiry = oidc._jwks_fetched_at
+
+        # 5. JWKS HTTP failure after cache expiry raises GoogleOIDCError("provider_error").
+        clock["now"] = fetched_after_expiry + google_oidc.JWKS_CACHE_SECONDS
+        with pytest.raises(GoogleOIDCError) as err:
+            oidc.verify_id_token(token2, expected_nonce="n2")
+        assert err.value.code == "provider_error"
+        assert calls == 4
     finally:
         google_oidc._build_live_client.cache_clear()
         get_settings.cache_clear()

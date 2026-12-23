@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, Image as ImageIcon, Upload, X } from 'lucide-react';
+import { getAuthSessionId } from '@/api/client';
 import {
   createEvent,
   getEvent,
@@ -183,7 +184,9 @@ export function EventFormPage() {
       }
       return saved;
     },
-    onSuccess: (saved) => {
+    onMutate: () => ({ authSessionId: getAuthSessionId() }),
+    onSuccess: (saved, _variables, context) => {
+      if (context?.authSessionId !== getAuthSessionId()) return;
       queryClient.setQueryData(['event', saved.id], saved);
       queryClient.invalidateQueries({ queryKey: ['my-events'] });
       queryClient.invalidateQueries({ queryKey: ['event', saved.id] });

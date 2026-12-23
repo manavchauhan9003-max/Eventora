@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'r
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ImagePlus, Link2, Trash2, Upload } from 'lucide-react';
+import { getAuthSessionId } from '@/api/client';
 import { updateEventBannerUrl, uploadEventBanner } from '@/api/events';
 import { EventBannerFallback } from '@/components/shared/EventCard';
 import { Button } from '@/components/ui/Button';
@@ -71,7 +72,9 @@ export function EventBannerModal({
       if (!selectedFile) throw new Error('Select a photo first');
       return uploadEventBanner(event.id, selectedFile);
     },
-    onSuccess: (updated) => {
+    onMutate: () => ({ authSessionId: getAuthSessionId() }),
+    onSuccess: (updated, _variables, context) => {
+      if (context?.authSessionId !== getAuthSessionId()) return;
       invalidate(updated);
       toast.success('Event banner uploaded!');
       onClose();
@@ -87,7 +90,9 @@ export function EventBannerModal({
       }
       return updateEventBannerUrl(event.id, trimmed);
     },
-    onSuccess: (updated) => {
+    onMutate: () => ({ authSessionId: getAuthSessionId() }),
+    onSuccess: (updated, _variables, context) => {
+      if (context?.authSessionId !== getAuthSessionId()) return;
       invalidate(updated);
       toast.success('Event banner updated!');
       onClose();
@@ -97,7 +102,9 @@ export function EventBannerModal({
 
   const removeMutation = useMutation({
     mutationFn: () => updateEventBannerUrl(event.id, null),
-    onSuccess: (updated) => {
+    onMutate: () => ({ authSessionId: getAuthSessionId() }),
+    onSuccess: (updated, _variables, context) => {
+      if (context?.authSessionId !== getAuthSessionId()) return;
       invalidate(updated);
       toast.success('Event banner removed.');
       onClose();
