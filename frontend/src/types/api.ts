@@ -55,6 +55,10 @@ export interface TokenResponse {
   expires_in: number;
 }
 
+export interface GoogleLinkStartResponse {
+  authorization_url: string;
+}
+
 export interface UserRead {
   id: number;
   full_name: string;
