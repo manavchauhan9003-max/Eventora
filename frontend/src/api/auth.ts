@@ -1,10 +1,5 @@
 import { API_V1_BASE_URL, api, clearTokens, getStoredRefreshToken, storeTokens } from './client';
-import type {
-  GoogleLinkStartResponse,
-  RegisterRequest,
-  TokenResponse,
-  UserRead,
-} from '@/types/api';
+import type { RegisterRequest, TokenResponse, UserRead } from '@/types/api';
 
 export async function register(payload: RegisterRequest): Promise<UserRead> {
   const { data } = await api.post<UserRead>('/auth/register', payload);
@@ -28,11 +23,6 @@ export function getGoogleStartUrl(): string {
 export async function exchangeGoogleCode(code: string): Promise<TokenResponse> {
   const { data } = await api.post<TokenResponse>('/auth/google/exchange', { code });
   storeTokens(data);
-  return data;
-}
-
-export async function startGoogleLink(): Promise<GoogleLinkStartResponse> {
-  const { data } = await api.post<GoogleLinkStartResponse>('/auth/google/link/start');
   return data;
 }
 
