@@ -84,6 +84,13 @@ class Settings(BaseSettings):
     email_from_address: EmailStr = "no-reply@eventora.example.com"
     email_from_name: str = "Eventora"
 
+    # Google OpenID Connect (all optional until configured; endpoints return 503 otherwise)
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+    google_redirect_uri: str | None = None
+    google_frontend_callback_url: str | None = None
+    google_oauth_timeout_seconds: float = Field(default=10.0, ge=1, le=60)
+
     # Logging. "auto" means JSON in production and readable text elsewhere.
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     log_format: Literal["auto", "json", "text"] = "auto"
@@ -250,6 +257,57 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [part.strip().rstrip("/") for part in self.cors_origins.split(",") if part.strip()]
+
+    @field_validator(
+        "google_client_id",
+        "google_client_secret",
+        "google_redirect_uri",
+        "google_frontend_callback_url",
+        mode="before",
+    )
+    @classmethod
+    def _blank_google_means_unset(cls, value: object) -> object:
+        """`GOOGLE_CLIENT_ID=` in a .env file arrives as "": treat that as not set."""
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @model_validator(mode="after")
+    def _check_google_oauth_settings(self) -> "Settings":
+        values = (
+            self.google_client_id,
+            self.google_client_secret,
+            self.google_redirect_uri,
+            self.google_frontend_callback_url,
+        )
+        if any(v is not None for v in values) and not all(v is not None for v in values):
+            raise ValueError(
+                "GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI, and "
+                "GOOGLE_FRONTEND_CALLBACK_URL must be set together"
+            )
+        for name, url in (
+            ("GOOGLE_REDIRECT_URI", self.google_redirect_uri),
+            ("GOOGLE_FRONTEND_CALLBACK_URL", self.google_frontend_callback_url),
+        ):
+            if url is None:
+                continue
+            if not url.startswith(("http://", "https://")) or "#" in url or "*" in url:
+                raise ValueError(f"{name} must be an explicit http(s) URL without fragments")
+            if self.environment == "production" and not url.startswith("https://"):
+                raise ValueError(f"{name} must use https in production")
+        return self
+
+    @property
+    def google_oauth_enabled(self) -> bool:
+        return all(
+            v is not None
+            for v in (
+                self.google_client_id,
+                self.google_client_secret,
+                self.google_redirect_uri,
+                self.google_frontend_callback_url,
+            )
+        )
 
 
 @lru_cache

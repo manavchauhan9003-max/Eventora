@@ -87,6 +87,11 @@ def _issue_tokens(db: Session, user: User, family_id: uuid.UUID) -> TokenRespons
     )
 
 
+def issue_tokens_for_user(db: Session, user: User) -> TokenResponse:
+    """Issue an access token and a new refresh session family. The caller commits."""
+    return _issue_tokens(db, user, family_id=uuid.uuid4())
+
+
 def login_user(db: Session, email: str, password: str) -> TokenResponse:
     # Refuse absurdly long input before spending any Argon2 time on it.
     if len(password) > MAX_PASSWORD_LENGTH:
@@ -94,7 +99,7 @@ def login_user(db: Session, email: str, password: str) -> TokenResponse:
 
     user = user_repository.get_by_email(db, normalize_email(email))
 
-    if user is None:
+    if user is None or user.hashed_password is None:
         verify_password(password, _DUMMY_HASH)  # equalize timing; result ignored
         raise InvalidCredentialsError
 

@@ -760,3 +760,87 @@ Migration `3694c71145dd` adds the `notification_outbox` table and `events.timezo
 - Readiness checks only the database, because Redis is optional for the API.
 - Processed webhook records are not purged.
 - Public title search has no text-search index.
+
+---
+
+## Google OpenID Connect (Sign-In & Registration)
+
+Google authentication is an additive, optional sign-in provider alongside existing email/password authentication. Email/password registration, login (Argon2id), JWT access tokens, refresh-token rotation, logout revocation, and RBAC remain unchanged.
+
+When the `GOOGLE_*` variables are left empty, all Google endpoints return `503 Service Unavailable`.
+
+### Endpoints
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/api/v1/auth/google/start` | Public (`token` IP limit) | Creates single-use `state`, `nonce`, and PKCE `S256` verifier in `oauth_flows`, then redirects (`302`) to Google's consent screen. |
+| `GET` | `/api/v1/auth/google/callback` | Public (`token` IP limit) | Consumes `state`, exchanges the authorization code server-side, verifies the `RS256` ID token against Google's JWKS (`iss`, `aud`, `exp`, `iat`, `sub`, `nonce`, `email_verified`), resolves or creates the user, and redirects (`302`) to `GOOGLE_FRONTEND_CALLBACK_URL`. |
+| `POST` | `/api/v1/auth/google/exchange` | Public (`token` IP limit) | Exchanges the one-time handoff `code` (60s TTL) for a standard Eventora `TokenResponse` (`access_token`, `refresh_token`, `token_type`, `expires_in`) with `Cache-Control: no-store`. |
+| `POST` | `/api/v1/auth/google/link/start` | Bearer JWT (`token` user limit) | Returns `{ "authorization_url": "..." }` to explicitly link a Google identity to the currently signed-in account. |
+
+### Account Rules
+
+- **First-time Google user**: creates a `users` row with `role="customer"` and `hashed_password=NULL`, stores `(provider="google", provider_subject, provider_email)` in `oauth_accounts`, and queues the welcome email. Password login returns `401 Incorrect email or password`.
+- **Existing Google-linked user**: authenticates the linked user and preserves their existing Eventora role (OAuth never elevates privileges).
+- **Existing email/password user**: never silently linked by email. Callback redirects with `?error=account_exists_link_required`; the user must sign in with email/password and explicitly initiate `POST /api/v1/auth/google/link/start`.
+- **Account linking**: never modifies the user's `email`, `hashed_password`, or `role`. Prevents duplicate links (`409` / `provider_already_linked`) and cross-account takeover (`google_already_linked`).
+- **Token hygiene**: Google access, refresh, and ID tokens are discarded immediately and never stored or logged. Raw `state` and `exchange_code` values are stored only as SHA-256 hashes.
+
+### Callback Query Parameters
+
+Redirects always go to `GOOGLE_FRONTEND_CALLBACK_URL`:
+
+- `?code=<one-time-code>` — exchange via `POST /api/v1/auth/google/exchange` with `{"code": "<one-time-code>"}`.
+- `?linked=google` — authenticated account linking succeeded.
+- `?error=<code>` — one of: `oauth_cancelled`, `invalid_state`, `invalid_code`, `invalid_token`, `account_disabled`, `account_exists_link_required`, `google_already_linked`, `provider_already_linked`, `provider_error`.
+
+### Environment Variables
+
+All four required variables must be set together (or all left blank to disable):
+
+| Variable | Description | Example |
+|---|---|---|
+| `GOOGLE_CLIENT_ID` | OAuth 2.0 Web Client ID from Google Cloud Console | `12345.apps.googleusercontent.com` |
+| `GOOGLE_CLIENT_SECRET` | Client secret (backend only — never expose in frontend) | *(secret)* |
+| `GOOGLE_REDIRECT_URI` | Backend callback URL registered in Google Cloud Console (`https://` required in production) | `http://localhost:8000/api/v1/auth/google/callback` |
+| `GOOGLE_FRONTEND_CALLBACK_URL` | Allowlisted SPA URL where the backend redirects after callback (`https://` required in production) | `http://localhost:5173/login` |
+| `GOOGLE_OAUTH_TIMEOUT_SECONDS` | HTTP timeout for Google token/JWKS calls (1–60s) | `10` |
+
+### Google Cloud Console Setup
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and create or select a project.
+2. Go to **Google Auth platform** (or **APIs & Services → OAuth consent screen**):
+   - Choose **External** (or **Internal** for Google Workspace only).
+   - Fill in app name (**Eventora**), user support email, and developer contact email.
+   - Add scopes: `openid`, `email`, and `profile`.
+   - While in **Testing** mode, add the Google accounts you want to test under **Test users**.
+3. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
+   - Application type: **Web application**.
+   - Under **Authorized redirect URIs**, add the exact `GOOGLE_REDIRECT_URI`:
+     - Local development: `http://localhost:8000/api/v1/auth/google/callback`
+     - Production: `https://<your-api-domain>/api/v1/auth/google/callback`
+   - Copy the generated **Client ID** and **Client Secret**.
+4. Add `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, and `GOOGLE_FRONTEND_CALLBACK_URL` to your local `.env` (never commit `.env`).
+5. Run `alembic upgrade head` (applies migration `c8e4b2a91f07`) and restart the API.
+6. Ensure `CORS_ORIGINS` includes your frontend origin so `POST /api/v1/auth/google/exchange` and `POST /api/v1/auth/google/link/start` are allowed.
+7. Before going live, switch the OAuth consent screen to **In production**, use `https://` URLs for both `GOOGLE_REDIRECT_URI` and `GOOGLE_FRONTEND_CALLBACK_URL`, and schedule the Celery task `cleanup.purge_oauth_flows` periodically if desired.
+
+### Frontend Integration Contract (Deferred — Phase D)
+
+The editable frontend source (`src/`, `package.json`) is not present in this repository (`frontend/` contains only compiled `dist/` assets). When integrating into the frontend repo:
+
+1. **Login & Registration pages**: add a **Continue with Google** button that navigates to `${API_BASE_URL}/api/v1/auth/google/start` (with loading state and error banner).
+2. **Callback handling** on `GOOGLE_FRONTEND_CALLBACK_URL`:
+   - If `?code=...` is present, call `POST /api/v1/auth/google/exchange` with `{ code }`, strip the query string from history (`window.history.replaceState`), store tokens using the existing auth store (`access_token` in memory, `refresh_token` in `sessionStorage`), fetch `/api/v1/auth/me`, and redirect by role (`admin → /admin`, `organizer → /organizer`, `customer → /events`).
+   - If `?linked=google` is present, display a success message.
+   - If `?error=...` is present, map the code to a user-friendly message and strip the query string.
+3. **Profile page (account linking)**: add a **Link Google Account** button that calls `POST /api/v1/auth/google/link/start` with the Bearer token and redirects the browser to `data.authorization_url`.
+
+### Database Migration
+
+Migration `c8e4b2a91f07` (revises `3694c71145dd`) creates `oauth_accounts` and `oauth_flows`, and makes `users.hashed_password` nullable.
+
+### Verification
+
+- `alembic check` reports no drift.
+- Google OIDC and existing auth/RBAC/security tests (`212 passed`) live in `tests/test_google_auth.py`, `tests/test_config.py`, and the existing auth test suite.

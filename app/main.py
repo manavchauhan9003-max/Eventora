@@ -2,7 +2,7 @@ from fastapi import FastAPI
 
 from app.core.config import get_settings
 from app.core.error_handlers import register_error_handlers
-from app.routers import admin, admin_events, auth, categories, events, system, ticket_type, bookings, payments, webhooks, admin_refunds, tickets, ticket_scan,event_tickets,admin_tickets,organizer_analytics, admin_analytics,admin_system
+from app.routers import admin, admin_events, auth, categories, events, google_auth, system, ticket_type, bookings, payments, webhooks, admin_refunds, tickets, ticket_scan,event_tickets,admin_tickets,organizer_analytics, admin_analytics,admin_system
 from app.core.cors import configure_cors
 
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -36,6 +36,7 @@ app.add_middleware(SecurityHeadersMiddleware, hsts=production)  # added last = o
 
 app.include_router(system.router)
 app.include_router(auth.router, prefix="/api/v1")
+app.include_router(google_auth.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(categories.router, prefix="/api/v1")
 app.include_router(events.router, prefix="/api/v1")

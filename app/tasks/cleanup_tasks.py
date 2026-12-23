@@ -3,7 +3,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from app.database.session import SessionLocal
-from app.repositories import event_repository, outbox_repository, refresh_session_repository
+from app.repositories import event_repository, oauth_repository, outbox_repository, refresh_session_repository
 from app.services import booking_service, refund_service
 from app.tasks.celery_app import celery_app
 
@@ -51,4 +51,13 @@ def purge_outbox() -> int:
         count = outbox_repository.delete_finished_before(db, datetime.now(UTC) - OUTBOX_RETENTION)
         db.commit()
     logger.info("Deleted %s old outbox row(s)", count)
+    return count
+
+
+@celery_app.task(name="cleanup.purge_oauth_flows")
+def purge_oauth_flows() -> int:
+    with SessionLocal() as db:
+        count = oauth_repository.delete_expired_flows_before(db, datetime.now(UTC))
+        db.commit()
+    logger.info("Deleted %s expired OAuth flow(s)", count)
     return count

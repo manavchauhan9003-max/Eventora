@@ -10,6 +10,8 @@ OPTIONAL_ENV_VARS = (
     "REDIS_ENABLED", "REDIS_HOST", "REDIS_PORT", "REDIS_DB", "REDIS_PASSWORD",
     "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET",
     "RAZORPAY_TIMEOUT_SECONDS", "PAYMENT_WINDOW_MINUTES","CORS_ORIGINS",
+    "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI",
+    "GOOGLE_FRONTEND_CALLBACK_URL", "GOOGLE_OAUTH_TIMEOUT_SECONDS",
 )
 VALID_SECRET = "k" * 40
 VALID_QR_KEY = "q" * 40
@@ -239,3 +241,87 @@ def test_production_cors_must_use_https() -> None:
 def test_short_qr_signing_key_is_rejected() -> None:
     with pytest.raises(ValidationError):
         make_settings(qr_signing_key="too-short")
+
+
+# --------------------------------------------------------------- Google OAuth
+GOOGLE_VALID = {
+    "google_client_id": "test-client-id.apps.googleusercontent.com",
+    "google_client_secret": "google-secret-marker",
+    "google_redirect_uri": "http://localhost:8000/api/v1/auth/google/callback",
+    "google_frontend_callback_url": "http://localhost:5173/login",
+}
+
+
+def test_google_oauth_defaults_to_disabled() -> None:
+    settings = make_settings()
+
+    assert settings.google_oauth_enabled is False
+    assert settings.google_client_id is None
+    assert settings.google_client_secret is None
+    assert settings.google_redirect_uri is None
+    assert settings.google_frontend_callback_url is None
+
+
+def test_blank_google_oauth_values_count_as_unset() -> None:
+    settings = make_settings(
+        google_client_id="  ",
+        google_client_secret="",
+        google_redirect_uri=" ",
+        google_frontend_callback_url="",
+    )
+
+    assert settings.google_oauth_enabled is False
+
+
+def test_google_oauth_settings_must_be_set_together() -> None:
+    for key in GOOGLE_VALID:
+        partial = {k: v for k, v in GOOGLE_VALID.items() if k != key}
+        with pytest.raises(ValidationError):
+            make_settings(**partial)
+
+
+def test_google_oauth_secret_is_masked_and_not_echoed() -> None:
+    settings = make_settings(**GOOGLE_VALID)
+
+    assert settings.google_oauth_enabled is True
+    assert "google-secret-marker" not in repr(settings)
+
+    with pytest.raises(ValidationError) as exc_info:
+        make_settings(**{**GOOGLE_VALID, "google_redirect_uri": "ftp://bad.example/cb"})
+    assert "google-secret-marker" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "ftp://example.com/callback",
+        "http://example.com/callback#frag",
+        "http://example.com/*",
+        "/relative/callback",
+    ],
+)
+def test_google_oauth_rejects_unsafe_urls(bad_url: str) -> None:
+    with pytest.raises(ValidationError):
+        make_settings(**{**GOOGLE_VALID, "google_redirect_uri": bad_url})
+    with pytest.raises(ValidationError):
+        make_settings(**{**GOOGLE_VALID, "google_frontend_callback_url": bad_url})
+
+
+def test_google_oauth_requires_https_in_production() -> None:
+    prod_base = {
+        "environment": "production",
+        "razorpay_key_id": "rzp_live_abc",
+        "razorpay_key_secret": "s",
+        "razorpay_webhook_secret": "w",
+    }
+    with pytest.raises(ValidationError):
+        make_settings(**prod_base, **GOOGLE_VALID)
+
+    settings = make_settings(
+        **prod_base,
+        google_client_id="cid",
+        google_client_secret="sec",
+        google_redirect_uri="https://api.example.com/api/v1/auth/google/callback",
+        google_frontend_callback_url="https://app.example.com/login",
+    )
+    assert settings.google_oauth_enabled is True
