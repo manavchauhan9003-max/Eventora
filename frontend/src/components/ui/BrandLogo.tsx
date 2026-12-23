@@ -1,14 +1,25 @@
+import { useId } from 'react';
 import { Link } from 'react-router-dom';
 import { cn } from '@/lib/format';
 
-export type BrandVariant = 'light' | 'dark';
+export type BrandVariant = 'light' | 'dark' | 'mono';
+
+const ORBIT_E_PATH =
+  'M 34.39 6.5 A 35 35 0 1 0 26.01 23.42 L 14.49 13.05 A 19.5 19.5 0 0 1 -18.38 6.5 Z M -18.38 -6.5 A 19.5 19.5 0 0 1 18.38 -6.5 Z';
+const BACK_ORBIT_PATH =
+  'M -50 1 C -52 -11, -24 -17, 10 -15 C 32 -13.8, 49 -9, 52 -1 C 47 -6.8, 29 -10.8, 10 -12 C -22 -14, -47 -8, -48.5 1 Z';
+const FRONT_ORBIT_PATH =
+  'M -50 1 C -50.5 14, -22 15.5, 10 9.5 C 32 5.4, 49 -0.5, 53.5 -4 C 46 2.5, 29 9.5, 10 13.8 C -21 20.8, -51.5 21, -50 1 Z';
+const GAP_CUT_PATH = 'M -50 1 C -50.5 17, -21 17.5, 10 11.6 C 31 7.6, 48 1.2, 53.5 -4';
+const SPARKLE_PATH =
+  'M 95 10 Q 97.6 22.4 110 25 Q 97.6 27.6 95 40 Q 92.4 27.6 80 25 Q 92.4 22.4 95 10 Z';
 
 /**
- * Pure flat geometric folded-ticket "E" vector mark.
- * Uses only solid brand palette fills (#7654DC, #5428B8, #EDE5FF, #FFFFFF) with transparent background.
+ * Eventora Orbit Experience vector mark:
+ * geometric lowercase "e" + diagonal orbital motion ring + upper-right four-point sparkle.
  */
 export function EventoraIcon({
-  size = 32,
+  size = 34,
   variant = 'light',
   className,
 }: {
@@ -16,48 +27,99 @@ export function EventoraIcon({
   variant?: BrandVariant;
   className?: string;
 }) {
-  const spineColor = variant === 'dark' ? '#EDE5FF' : '#5428B8';
-  const stubColor = variant === 'dark' ? '#FFFFFF' : '#EDE5FF';
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const eGradId = `eo-e-${uid}`;
+  const rGradId = `eo-r-${uid}`;
+  const maskId = `eo-m-${uid}`;
+
+  const isDark = variant === 'dark';
+  const isMono = variant === 'mono';
+
+  const eFill = isMono ? 'currentColor' : `url(#${eGradId})`;
+  const backFill = isMono ? 'currentColor' : '#8B5CF6';
+  const frontFill = isMono ? 'currentColor' : `url(#${rGradId})`;
+  const sparkleFill = isMono ? 'currentColor' : isDark ? '#FFFFFF' : '#6A3DF4';
 
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 100 100"
+      viewBox="0 0 120 120"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={cn('shrink-0', className)}
       aria-hidden="true"
     >
-      <path d="M12 24 C12 16 17 11 25 9 L36 6 L36 92 L24 94 C16 95 12 89 12 81 Z" fill={spineColor} />
-      <path
-        d="M24 9 L78 5 C84 5 88 9 88 15 L88 22 C88 26 85 29 80 30 L34 36 C28 37 24 33 24 27 Z"
-        fill="#7654DC"
-      />
-      <path
-        d="M24 72 L80 65 C85 64 88 67 88 72 L88 80 C88 85 84 89 79 90 L24 94 C18 94 14 89 14 83 C14 77 18 73 24 72 Z"
-        fill="#7654DC"
-      />
-      <path
-        d="M31 44 L73 39 C76 38.6 78.5 40.8 78.5 43.8 A4.2 4.2 0 0 0 78.5 52.2 C78.5 55.2 76 57.6 73 58 L31 63 Z"
-        fill={stubColor}
-      />
-      <path d="M24 36 L34 35 L34 71 L24 72 Z" fill={spineColor} />
-      {variant === 'light' && (
-        <rect x="33.5" y="34" width="2.2" height="38" rx="1.1" fill="#FFFFFF" fillOpacity="0.35" />
-      )}
+      <defs>
+        {!isMono && (
+          <>
+            <linearGradient
+              id={eGradId}
+              x1={isDark ? 18 : 20}
+              y1={isDark ? 22 : 24}
+              x2={isDark ? 92 : 90}
+              y2={isDark ? 104 : 102}
+              gradientUnits="userSpaceOnUse"
+            >
+              <stop offset="0%" stopColor="#8B5CF6" />
+              <stop offset="55%" stopColor={isDark ? '#C4B5FD' : '#6A3DF4'} />
+              <stop offset="100%" stopColor={isDark ? '#C4B5FD' : '#6A3DF4'} />
+            </linearGradient>
+            <linearGradient
+              id={rGradId}
+              x1={2}
+              y1={76}
+              x2={108}
+              y2={48}
+              gradientUnits="userSpaceOnUse"
+            >
+              <stop offset="0%" stopColor={isDark ? '#8B5CF6' : '#6A3DF4'} />
+              <stop offset="55%" stopColor={isDark ? '#C4B5FD' : '#8B5CF6'} />
+              <stop offset="100%" stopColor={isDark ? '#FFFFFF' : '#C4B5FD'} />
+            </linearGradient>
+          </>
+        )}
+        <mask id={maskId}>
+          <rect x="-10" y="-10" width="140" height="140" fill="white" />
+          <g transform="translate(54, 67) rotate(-22)">
+            <path
+              d={GAP_CUT_PATH}
+              stroke="black"
+              strokeWidth={size <= 24 ? 10 : 8.5}
+              strokeLinecap="round"
+              fill="none"
+            />
+          </g>
+        </mask>
+      </defs>
+
+      <g transform="translate(54, 67) rotate(-22)" opacity={isMono ? 0.65 : 0.85}>
+        <path d={BACK_ORBIT_PATH} fill={backFill} />
+      </g>
+
+      <g mask={`url(#${maskId})`}>
+        <g transform="translate(56, 65) rotate(-18)">
+          <path d={ORBIT_E_PATH} fill={eFill} fillRule="evenodd" />
+        </g>
+      </g>
+
+      <g transform="translate(54, 67) rotate(-22)">
+        <path d={FRONT_ORBIT_PATH} fill={frontFill} />
+      </g>
+
+      <path d={SPARKLE_PATH} fill={sparkleFill} />
     </svg>
   );
 }
 
 /**
- * Horizontal Eventora brand lockup: custom geometric E + lowercase "eventora" wordmark.
+ * Primary horizontal Eventora lockup: Orbit Experience symbol + lowercase "eventora" wordmark.
  */
 export function BrandLogo({
   className,
   collapsed = false,
   variant = 'light',
-  size = 30,
+  size = 34,
 }: {
   className?: string;
   collapsed?: boolean;
@@ -78,8 +140,8 @@ export function BrandLogo({
       {!collapsed && (
         <span
           className={cn(
-            'font-display text-[21px] font-extrabold leading-none tracking-[-0.04em] lowercase',
-            variant === 'dark' ? 'text-white' : 'text-[#160D2B]',
+            'font-display text-[22px] font-extrabold leading-none tracking-[-0.045em] lowercase',
+            variant === 'dark' ? 'text-white' : 'text-[#1E0B3C]',
           )}
         >
           eventora

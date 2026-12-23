@@ -1,11 +1,33 @@
-<svg width="360" height="100" viewBox="0 0 360 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <g transform="translate(4, 6) scale(0.88)">
-    <path d="M12 24 C12 16 17 11 25 9 L36 6 L36 92 L24 94 C16 95 12 89 12 81 Z" fill="#5428B8" />
-    <path d="M24 9 L78 5 C84 5 88 9 88 15 L88 22 C88 26 85 29 80 30 L34 36 C28 37 24 33 24 27 Z" fill="#7654DC" />
-    <path d="M24 72 L80 65 C85 64 88 67 88 72 L88 80 C88 85 84 89 79 90 L24 94 C18 94 14 89 14 83 C14 77 18 73 24 72 Z" fill="#7654DC" />
-    <path d="M31 44 L73 39 C76 38.6 78.5 40.8 78.5 43.8 A4.2 4.2 0 0 0 78.5 52.2 C78.5 55.2 76 57.6 73 58 L31 63 Z" fill="#EDE5FF" />
-    <path d="M24 36 L34 35 L34 71 L24 72 Z" fill="#5428B8" />
-    <rect x="33.5" y="34" width="2.2" height="38" rx="1.1" fill="#FFFFFF" fill-opacity="0.35" />
+<svg width="460" height="120" viewBox="0 0 460 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="eo-ll-e" x1="20" y1="24" x2="90" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8B5CF6"/>
+      <stop offset="55%" stop-color="#6A3DF4"/>
+      <stop offset="100%" stop-color="#6A3DF4"/>
+    </linearGradient>
+    <linearGradient id="eo-ll-r" x1="2" y1="76" x2="108" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6A3DF4"/>
+      <stop offset="55%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#C4B5FD"/>
+    </linearGradient>
+    <mask id="eo-ll-m">
+      <rect x="-10" y="-10" width="140" height="140" fill="white"/>
+      <g transform="translate(54, 67) rotate(-22)">
+        <path d="M -50 1 C -50.5 17, -21 17.5, 10 11.6 C 31 7.6, 48 1.2, 53.5 -4" stroke="black" stroke-width="8.5" stroke-linecap="round" fill="none"/>
+      </g>
+    </mask>
+  </defs>
+  <g transform="translate(54, 67) rotate(-22)" opacity="0.85">
+    <path d="M -50 1 C -52 -11, -24 -17, 10 -15 C 32 -13.8, 49 -9, 52 -1 C 47 -6.8, 29 -10.8, 10 -12 C -22 -14, -47 -8, -48.5 1 Z" fill="#8B5CF6"/>
   </g>
-  <text x="104" y="67" fill="#160D2B" font-family="'Plus Jakarta Sans', 'Avenir Next', 'Inter', system-ui, sans-serif" font-size="56" font-weight="800" letter-spacing="-2.2">eventora</text>
+  <g mask="url(#eo-ll-m)">
+    <g transform="translate(56, 65) rotate(-18)">
+      <path d="M 34.39 6.5 A 35 35 0 1 0 26.01 23.42 L 14.49 13.05 A 19.5 19.5 0 0 1 -18.38 6.5 Z M -18.38 -6.5 A 19.5 19.5 0 0 1 18.38 -6.5 Z" fill="url(#eo-ll-e)" fill-rule="evenodd"/>
+    </g>
+  </g>
+  <g transform="translate(54, 67) rotate(-22)">
+    <path d="M -50 1 C -50.5 14, -22 15.5, 10 9.5 C 32 5.4, 49 -0.5, 53.5 -4 C 46 2.5, 29 9.5, 10 13.8 C -21 20.8, -51.5 21, -50 1 Z" fill="url(#eo-ll-r)"/>
+  </g>
+  <path d="M 95 10 Q 97.6 22.4 110 25 Q 97.6 27.6 95 40 Q 92.4 27.6 80 25 Q 92.4 22.4 95 10 Z" fill="#6A3DF4"/>
+  <text x="136" y="84" font-family="ui-rounded, 'Plus Jakarta Sans', 'Nunito', 'Inter', system-ui, sans-serif" font-size="72" font-weight="800" letter-spacing="-3" fill="#1E0B3C">eventora</text>
 </svg>

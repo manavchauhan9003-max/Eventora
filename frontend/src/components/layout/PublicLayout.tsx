@@ -184,8 +184,8 @@ export function PublicLayout() {
       <footer className="hidden border-t border-[#E6E2EE] bg-white md:block">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-6 py-6 text-xs text-[#847C99] sm:flex-row lg:px-8">
           <div className="flex items-center gap-2">
-            <EventoraIcon size={20} variant="light" />
-            <span className="font-display text-sm font-extrabold tracking-[-0.03em] text-[#160D2B] lowercase">
+            <EventoraIcon size={22} variant="light" />
+            <span className="font-display text-sm font-extrabold tracking-[-0.04em] text-[#1E0B3C] lowercase">
               eventora
             </span>
             <span>· Modern Event Booking &amp; Management</span>
