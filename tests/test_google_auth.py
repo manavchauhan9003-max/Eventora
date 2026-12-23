@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.core.security import decode_access_token
 from app.database.session import SessionLocal
 from app.models.oauth_account import OAuthAccount, OAuthFlow
+from app.models.outbox import NotificationOutbox
 from app.models.refresh_session import RefreshSession
 from app.models.user import User, UserRole
 from app.services import google_oidc
@@ -148,17 +149,20 @@ def block_external_google_http(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(httpx.Client, "send", guarded_send)
 
 
-def _start_and_get_state(client: TestClient) -> tuple[str, str]:
-    resp = client.get(f"{GOOGLE_API}/start", follow_redirects=False)
+def _start_and_get_state(
+    client: TestClient, *, intent: str | None = "login"
+) -> tuple[str, str]:
+    params = {"intent": intent} if intent is not None else None
+    resp = client.get(f"{GOOGLE_API}/start", params=params, follow_redirects=False)
     assert resp.status_code == 302
     assert resp.headers["cache-control"] == "no-store"
     location = resp.headers["location"]
     assert location.startswith(GOOGLE_AUTH_URL)
-    params = parse_qs(urlparse(location).query)
-    assert params["code_challenge_method"] == ["S256"]
-    assert params["response_type"] == ["code"]
-    assert "state" in params and "nonce" in params
-    return params["state"][0], params["nonce"][0]
+    qs = parse_qs(urlparse(location).query)
+    assert qs["code_challenge_method"] == ["S256"]
+    assert qs["response_type"] == ["code"]
+    assert "state" in qs and "nonce" in qs
+    return qs["state"][0], qs["nonce"][0]
 
 
 def _callback_params(resp) -> dict[str, list[str]]:
@@ -169,9 +173,15 @@ def _callback_params(resp) -> dict[str, list[str]]:
     return parse_qs(parsed.query)
 
 
-def _complete_google_login(client: TestClient, code: str = "google-auth-code") -> dict:
-    state, nonce = _start_and_get_state(client)
-    cb = client.get(f"{GOOGLE_API}/callback", params={"code": code, "state": state}, follow_redirects=False)
+def _complete_google_auth(
+    client: TestClient, *, intent: str = "login", code: str = "google-auth-code"
+) -> dict:
+    state, nonce = _start_and_get_state(client, intent=intent)
+    cb = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": code, "state": state},
+        follow_redirects=False,
+    )
     params = _callback_params(cb)
     assert "code" in params
     assert "access_token" not in params
@@ -180,6 +190,14 @@ def _complete_google_login(client: TestClient, code: str = "google-auth-code") -
     assert exchange.status_code == 200
     assert exchange.headers["cache-control"] == "no-store"
     return exchange.json()
+
+
+def _complete_google_login(client: TestClient, code: str = "google-auth-code") -> dict:
+    return _complete_google_auth(client, intent="login", code=code)
+
+
+def _complete_google_register(client: TestClient, code: str = "google-auth-code") -> dict:
+    return _complete_google_auth(client, intent="register", code=code)
 
 
 def _bearer(token: str) -> dict[str, str]:
@@ -251,7 +269,7 @@ def test_google_first_time_registration_creates_customer_and_issues_eventora_tok
 ) -> None:
     fake_google.identity = GoogleIdentity("sub-new-1", "new@example.com", "New User")
 
-    tokens = _complete_google_login(client)
+    tokens = _complete_google_register(client)
 
     assert tokens["token_type"] == "bearer"
     claims = decode_access_token(tokens["access_token"])
@@ -281,11 +299,66 @@ def test_google_first_time_registration_creates_customer_and_issues_eventora_tok
     assert pw_login.json() == {"detail": "Incorrect email or password"}
 
 
+def test_google_login_rejects_unregistered_identity_without_creating_records(
+    client: TestClient, fake_google: FakeGoogleOIDCClient
+) -> None:
+    fake_google.identity = GoogleIdentity("sub-unknown", "unknown@example.com", "Unknown User")
+
+    state, _ = _start_and_get_state(client, intent="login")
+    cb = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "ok", "state": state},
+        follow_redirects=False,
+    )
+    params = _callback_params(cb)
+    assert params["error"] == ["account_not_registered"]
+    assert "code" not in params
+
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(User)) == 0
+        assert db.scalar(select(func.count()).select_from(OAuthAccount)) == 0
+        assert db.scalar(select(func.count()).select_from(NotificationOutbox)) == 0
+        assert db.scalar(select(func.count()).select_from(RefreshSession)) == 0
+        exchange_flows = db.scalar(
+            select(func.count())
+            .select_from(OAuthFlow)
+            .where(OAuthFlow.purpose == "exchange")
+        )
+        assert exchange_flows == 0
+
+
+def test_google_start_without_intent_defaults_to_login_only(
+    client: TestClient, fake_google: FakeGoogleOIDCClient
+) -> None:
+    fake_google.identity = GoogleIdentity("sub-default", "default@example.com", "Default User")
+
+    state, _ = _start_and_get_state(client, intent=None)
+    with SessionLocal() as db:
+        flow = db.scalar(
+            select(OAuthFlow).where(OAuthFlow.token_hash == hash_opaque_token(state))
+        )
+        assert flow is not None
+        assert flow.purpose == "login"
+
+    cb = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "ok", "state": state},
+        follow_redirects=False,
+    )
+    params = _callback_params(cb)
+    assert params["error"] == ["account_not_registered"]
+    assert "code" not in params
+
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(User)) == 0
+        assert db.scalar(select(func.count()).select_from(OAuthAccount)) == 0
+
+
 def test_google_existing_linked_account_logs_in_without_duplicate_user(
     client: TestClient, fake_google: FakeGoogleOIDCClient
 ) -> None:
     fake_google.identity = GoogleIdentity("sub-repeat", "repeat@example.com", "Repeat User")
-    first = _complete_google_login(client)
+    first = _complete_google_register(client)
     second = _complete_google_login(client)
 
     assert decode_access_token(first["access_token"])["sub"] == decode_access_token(second["access_token"])["sub"]
@@ -293,6 +366,90 @@ def test_google_existing_linked_account_logs_in_without_duplicate_user(
         assert db.scalar(select(func.count()).select_from(User)) == 1
         assert db.scalar(select(func.count()).select_from(OAuthAccount)) == 1
         assert db.scalar(select(func.count()).select_from(RefreshSession)) == 2
+
+
+def test_google_register_rejects_existing_google_identity_without_authenticating(
+    client: TestClient, fake_google: FakeGoogleOIDCClient
+) -> None:
+    fake_google.identity = GoogleIdentity("sub-existing-reg", "already@example.com", "Already User")
+    _complete_google_register(client)
+
+    state, _ = _start_and_get_state(client, intent="register")
+    cb = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "ok", "state": state},
+        follow_redirects=False,
+    )
+    params = _callback_params(cb)
+    assert params["error"] == ["account_already_registered"]
+    assert "code" not in params
+
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(User)) == 1
+        assert db.scalar(select(func.count()).select_from(OAuthAccount)) == 1
+        assert db.scalar(select(func.count()).select_from(RefreshSession)) == 1
+
+
+@pytest.mark.parametrize("bad_intent", ["admin", "link", "exchange", "invalid", ""])
+def test_google_start_rejects_invalid_intent(
+    client: TestClient, fake_google: FakeGoogleOIDCClient, bad_intent: str
+) -> None:
+    resp = client.get(
+        f"{GOOGLE_API}/start",
+        params={"intent": bad_intent},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 422
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(OAuthFlow)) == 0
+
+
+def test_callback_ignores_tampered_intent_query_param(
+    client: TestClient, fake_google: FakeGoogleOIDCClient
+) -> None:
+    # Start as login for an unknown user, tamper callback with intent=register.
+    fake_google.identity = GoogleIdentity("sub-tamper-1", "tamper1@example.com", "Tamper One")
+    login_state, _ = _start_and_get_state(client, intent="login")
+    cb_login = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "ok", "state": login_state, "intent": "register"},
+        follow_redirects=False,
+    )
+    assert _callback_params(cb_login)["error"] == ["account_not_registered"]
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(User)) == 0
+        assert db.scalar(select(func.count()).select_from(OAuthAccount)) == 0
+
+    # Register the user legitimately, then start as register and tamper callback with intent=login.
+    _complete_google_register(client)
+    register_state, _ = _start_and_get_state(client, intent="register")
+    cb_register = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "ok", "state": register_state, "intent": "login"},
+        follow_redirects=False,
+    )
+    params = _callback_params(cb_register)
+    assert params["error"] == ["account_already_registered"]
+    assert "code" not in params
+
+
+def test_callback_rejects_exchange_token_used_as_state(
+    client: TestClient, fake_google: FakeGoogleOIDCClient
+) -> None:
+    state, _ = _start_and_get_state(client, intent="register")
+    cb = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "ok", "state": state},
+        follow_redirects=False,
+    )
+    exchange_code = _callback_params(cb)["code"][0]
+
+    tampered = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "ok", "state": exchange_code},
+        follow_redirects=False,
+    )
+    assert _callback_params(tampered)["error"] == ["invalid_state"]
 
 
 def test_google_login_preserves_existing_linked_user_role(
@@ -320,7 +477,7 @@ def test_google_login_preserves_existing_linked_user_role(
 def test_google_login_never_accepts_client_role_override_on_start_or_exchange(
     client: TestClient, fake_google: FakeGoogleOIDCClient
 ) -> None:
-    state, _ = _start_and_get_state(client)
+    state, _ = _start_and_get_state(client, intent="register")
     cb = client.get(
         f"{GOOGLE_API}/callback",
         params={"code": "ok", "state": state, "role": "admin"},
@@ -339,13 +496,14 @@ def test_google_login_never_accepts_client_role_override_on_start_or_exchange(
 
 
 # ----------------------------------------------------------- duplicate prevention
+@pytest.mark.parametrize("intent", ["login", "register"])
 def test_google_does_not_silently_link_existing_email_password_account(
-    client: TestClient, fake_google: FakeGoogleOIDCClient, make_user
+    client: TestClient, fake_google: FakeGoogleOIDCClient, make_user, intent: str
 ) -> None:
     make_user("existing@example.com", role=UserRole.ORGANIZER)
     fake_google.identity = GoogleIdentity("sub-for-existing", "existing@example.com", "Existing")
 
-    state, _ = _start_and_get_state(client)
+    state, _ = _start_and_get_state(client, intent=intent)
     cb = client.get(f"{GOOGLE_API}/callback", params={"code": "ok", "state": state}, follow_redirects=False)
     params = _callback_params(cb)
     assert params["error"] == ["account_exists_link_required"]
@@ -365,7 +523,7 @@ def test_callback_rejects_invalid_replayed_and_expired_state(
     assert _callback_params(cb)["error"] == ["invalid_state"]
 
     # Replayed state
-    state, _ = _start_and_get_state(client)
+    state, _ = _start_and_get_state(client, intent="register")
     first = client.get(f"{GOOGLE_API}/callback", params={"code": "ok", "state": state}, follow_redirects=False)
     assert "code" in _callback_params(first)
     replay = client.get(f"{GOOGLE_API}/callback", params={"code": "ok", "state": state}, follow_redirects=False)
@@ -414,7 +572,7 @@ def test_callback_handles_nonce_failure_bad_token_cancelled_and_missing_code(
 def test_raw_state_and_exchange_code_are_not_stored_plaintext(
     client: TestClient, fake_google: FakeGoogleOIDCClient
 ) -> None:
-    state, nonce = _start_and_get_state(client)
+    state, nonce = _start_and_get_state(client, intent="register")
     cb = client.get(f"{GOOGLE_API}/callback", params={"code": "ok", "state": state}, follow_redirects=False)
     exchange_code = _callback_params(cb)["code"][0]
 
@@ -431,14 +589,14 @@ def test_raw_state_and_exchange_code_are_not_stored_plaintext(
 def test_exchange_code_is_single_use_and_expires(
     client: TestClient, fake_google: FakeGoogleOIDCClient
 ) -> None:
-    state, _ = _start_and_get_state(client)
+    state, _ = _start_and_get_state(client, intent="register")
     cb = client.get(f"{GOOGLE_API}/callback", params={"code": "ok", "state": state}, follow_redirects=False)
     code = _callback_params(cb)["code"][0]
 
     assert client.post(f"{GOOGLE_API}/exchange", json={"code": code}).status_code == 200
     assert client.post(f"{GOOGLE_API}/exchange", json={"code": code}).status_code == 401
 
-    state2, _ = _start_and_get_state(client)
+    state2, _ = _start_and_get_state(client, intent="login")
     cb2 = client.get(f"{GOOGLE_API}/callback", params={"code": "ok", "state": state2}, follow_redirects=False)
     code2 = _callback_params(cb2)["code"][0]
     with SessionLocal() as db:
@@ -455,7 +613,7 @@ def test_disabled_google_user_is_rejected_on_callback_and_exchange(
     client: TestClient, fake_google: FakeGoogleOIDCClient, make_user, update_user
 ) -> None:
     fake_google.identity = GoogleIdentity("sub-disabled", "disabled@example.com", "Disabled")
-    state, _ = _start_and_get_state(client)
+    state, _ = _start_and_get_state(client, intent="register")
     cb = client.get(f"{GOOGLE_API}/callback", params={"code": "ok", "state": state}, follow_redirects=False)
     code = _callback_params(cb)["code"][0]
 
@@ -465,7 +623,7 @@ def test_disabled_google_user_is_rejected_on_callback_and_exchange(
 
     assert client.post(f"{GOOGLE_API}/exchange", json={"code": code}).status_code == 403
 
-    state2, _ = _start_and_get_state(client)
+    state2, _ = _start_and_get_state(client, intent="login")
     cb2 = client.get(f"{GOOGLE_API}/callback", params={"code": "ok", "state": state2}, follow_redirects=False)
     assert _callback_params(cb2)["error"] == ["account_disabled"]
 
@@ -515,7 +673,7 @@ def test_authenticated_account_linking_and_conflict_guards(
 def test_google_tokens_reuse_refresh_rotation_and_logout_revocation(
     client: TestClient, fake_google: FakeGoogleOIDCClient
 ) -> None:
-    first = _complete_google_login(client)
+    first = _complete_google_register(client)
 
     rotated = client.post(f"{API}/refresh", json={"refresh_token": first["refresh_token"]})
     assert rotated.status_code == 200
@@ -545,3 +703,47 @@ def test_purge_oauth_flows_removes_only_expired_rows(
     with SessionLocal() as db:
         remaining = list(db.scalars(select(OAuthFlow.token_hash)))
     assert remaining == [hash_opaque_token(active_state)]
+
+
+def test_get_google_oidc_client_caches_instance_and_jwks(
+    google_env, rsa_keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    private_key, public_key, _ = rsa_keys
+    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(public_key))
+    jwk["kid"] = "cached-kid-1"
+
+    jwks_fetches = 0
+
+    def fake_get(self, url, *args, **kwargs):
+        nonlocal jwks_fetches
+        assert url == google_oidc.GOOGLE_JWKS_URL
+        jwks_fetches += 1
+        return httpx.Response(
+            200,
+            json={"keys": [jwk]},
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(httpx.Client, "get", fake_get)
+    google_oidc._build_live_client.cache_clear()
+    try:
+        first = google_oidc.get_google_oidc_client()
+        second = google_oidc.get_google_oidc_client()
+        assert first is second
+
+        token = make_id_token(private_key, kid="cached-kid-1", nonce="nonce-1")
+        identity1 = first.verify_id_token(token, expected_nonce="nonce-1")
+        identity2 = second.verify_id_token(token, expected_nonce="nonce-1")
+        assert identity1 == identity2
+        assert jwks_fetches == 1
+
+        # Changing settings returns a new client instance instead of reusing stale config.
+        monkeypatch.setenv("GOOGLE_CLIENT_ID", "different-client-id.apps.googleusercontent.com")
+        get_settings.cache_clear()
+        third = google_oidc.get_google_oidc_client()
+        assert third is not first
+    finally:
+        google_oidc._build_live_client.cache_clear()
+        get_settings.cache_clear()

@@ -1,4 +1,8 @@
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
+
+GoogleAuthIntent = Literal["login", "register"]
 
 
 class GoogleExchangeRequest(BaseModel):

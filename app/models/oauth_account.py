@@ -47,7 +47,10 @@ class OAuthFlow(Base):
 
     __tablename__ = "oauth_flows"
     __table_args__ = (
-        CheckConstraint("purpose IN ('login', 'link', 'exchange')", name="purpose_valid"),
+        CheckConstraint(
+            "purpose IN ('login', 'register', 'link', 'exchange')",
+            name="purpose_valid",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

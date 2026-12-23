@@ -11,6 +11,10 @@ import { getHomePathForRole } from '@/lib/format';
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   oauth_cancelled: 'Google sign-in was cancelled. No changes were made to your account.',
+  account_not_registered:
+    'No Eventora account is registered with this Google account. Please register first.',
+  account_already_registered:
+    'An Eventora account already exists with this Google account. Please log in instead.',
   account_exists_link_required:
     'An Eventora account already exists for this email address. Please sign in with your email and password.',
   invalid_state:
@@ -23,6 +27,11 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
     'This account has been disabled. Please contact Eventora support for assistance.',
 };
 
+interface OAuthErrorState {
+  code: string | null;
+  message: string;
+}
+
 function getOAuthErrorMessage(code: string | null): string {
   if (code && code in OAUTH_ERROR_MESSAGES) {
     return OAUTH_ERROR_MESSAGES[code];
@@ -34,7 +43,7 @@ export function GoogleCallbackPage() {
   const { loginWithGoogleCode } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<OAuthErrorState | null>(null);
 
   // Capture query params once so stripping browser history does not drop them on StrictMode remount.
   const initialParamsRef = useRef<{ code: string | null; error: string | null } | null>(null);
@@ -54,12 +63,12 @@ export function GoogleCallbackPage() {
     const { code, error } = initialParamsRef.current!;
 
     if (error) {
-      setErrorMessage(getOAuthErrorMessage(error));
+      setErrorState({ code, message: getOAuthErrorMessage(error) });
       return;
     }
 
     if (!code) {
-      setErrorMessage(getOAuthErrorMessage('invalid_code'));
+      setErrorState({ code: 'invalid_code', message: getOAuthErrorMessage('invalid_code') });
       return;
     }
 
@@ -67,18 +76,27 @@ export function GoogleCallbackPage() {
     loginWithGoogleCode(code)
       .then((authenticatedUser) => {
         if (!active) return;
-        toast.success(`Welcome back, ${authenticatedUser.full_name}!`);
+        toast.success(`Welcome, ${authenticatedUser.full_name}!`);
         navigate(getHomePathForRole(authenticatedUser.role), { replace: true });
       })
       .catch((err) => {
         if (!active) return;
         const parsed = parseApiError(err);
         if (parsed.status === 403) {
-          setErrorMessage(OAUTH_ERROR_MESSAGES.account_disabled);
+          setErrorState({
+            code: 'account_disabled',
+            message: OAUTH_ERROR_MESSAGES.account_disabled,
+          });
         } else if (parsed.status === 401) {
-          setErrorMessage(OAUTH_ERROR_MESSAGES.invalid_code);
+          setErrorState({
+            code: 'invalid_code',
+            message: OAUTH_ERROR_MESSAGES.invalid_code,
+          });
         } else {
-          setErrorMessage(getErrorMessage(err, 'Unable to complete Google sign-in. Please try again.'));
+          setErrorState({
+            code: null,
+            message: getErrorMessage(err, 'Unable to complete Google sign-in. Please try again.'),
+          });
         }
       });
 
@@ -87,27 +105,57 @@ export function GoogleCallbackPage() {
     };
   }, [loginWithGoogleCode, navigate]);
 
+  const isNotRegistered = errorState?.code === 'account_not_registered';
+  const isAlreadyRegistered = errorState?.code === 'account_already_registered';
+
+  const errorHeading = isNotRegistered
+    ? 'Account not registered'
+    : isAlreadyRegistered
+      ? 'Account already registered'
+      : 'Google sign-in failed';
+
+  const errorSubtitle = isNotRegistered
+    ? "We couldn't find an Eventora account for this Google account."
+    : isAlreadyRegistered
+      ? "We couldn't create a new account with this Google account."
+      : "We couldn't sign you in with your Google account.";
+
   return (
     <main className="ambient-lavender flex min-h-dvh items-center justify-center px-4 py-8 sm:px-6">
       <div className="mx-auto w-full max-w-[460px] bento-card p-7 sm:p-9">
         <BrandLogo className="mb-7" />
 
-        {errorMessage ? (
+        {errorState ? (
           <>
             <h1 className="font-display text-2xl font-extrabold tracking-tight text-[#161224]">
-              Google sign-in failed
+              {errorHeading}
             </h1>
-            <p className="mt-1.5 text-sm text-[#5B546D]">
-              We couldn&apos;t sign you in with your Google account.
-            </p>
-            <ErrorBanner message={errorMessage} className="mt-5" />
-            <div className="mt-6">
-              <Link to="/login" replace className="block">
-                <Button variant="primary" size="lg" fullWidth>
-                  <ArrowLeft className="h-4 w-4" />
-                  Back to sign in
-                </Button>
-              </Link>
+            <p className="mt-1.5 text-sm text-[#5B546D]">{errorSubtitle}</p>
+            <ErrorBanner message={errorState.message} className="mt-5" />
+            <div className="mt-6 space-y-3">
+              {isNotRegistered ? (
+                <>
+                  <Link to="/register" replace className="block">
+                    <Button variant="primary" size="lg" fullWidth>
+                      Go to Register
+                    </Button>
+                  </Link>
+                  <Link
+                    to="/login"
+                    replace
+                    className="block text-center text-sm font-medium text-[#5B546D] hover:text-[#161224]"
+                  >
+                    Back to sign in
+                  </Link>
+                </>
+              ) : (
+                <Link to="/login" replace className="block">
+                  <Button variant="primary" size="lg" fullWidth>
+                    <ArrowLeft className="h-4 w-4" />
+                    {isAlreadyRegistered ? 'Go to Login' : 'Back to sign in'}
+                  </Button>
+                </Link>
+              )}
             </div>
           </>
         ) : (

@@ -142,6 +142,7 @@ export function RegisterPage() {
           </form>
 
           <GoogleAuthSection
+            intent="register"
             loading={isGoogleRedirecting}
             disabled={isSubmitting}
             onStart={() => {

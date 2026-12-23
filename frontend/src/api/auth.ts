@@ -16,8 +16,11 @@ export async function login(email: string, password: string): Promise<TokenRespo
   return data;
 }
 
-export function getGoogleStartUrl(): string {
-  return `${API_V1_BASE_URL}/auth/google/start`;
+export type GoogleAuthIntent = 'login' | 'register';
+
+export function getGoogleStartUrl(intent: GoogleAuthIntent): string {
+  const params = new URLSearchParams({ intent });
+  return `${API_V1_BASE_URL}/auth/google/start?${params.toString()}`;
 }
 
 export async function exchangeGoogleCode(code: string): Promise<TokenResponse> {

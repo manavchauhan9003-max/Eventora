@@ -7,7 +7,11 @@ from app.database.session import DbSession
 from app.dependencies.auth import CurrentUser
 from app.dependencies.rate_limit import limit_by_ip, limit_by_user
 from app.schemas.auth import TokenResponse
-from app.schemas.google_auth import GoogleExchangeRequest, GoogleLinkStartResponse
+from app.schemas.google_auth import (
+    GoogleAuthIntent,
+    GoogleExchangeRequest,
+    GoogleLinkStartResponse,
+)
 from app.services import google_auth_service
 from app.services.google_oidc import (
     GoogleOAuthNotConfiguredError,
@@ -37,9 +41,16 @@ OIDCClient = Annotated[GoogleOIDCClient, Depends(_oidc_client)]
 
 
 @router.get("/start", dependencies=[limit_by_ip("token")])
-def google_start(db: DbSession, client: OIDCClient):
+def google_start(
+    db: DbSession,
+    client: OIDCClient,
+    intent: GoogleAuthIntent = Query(default="login"),
+):
     """Redirect the browser to Google's official OpenID Connect consent screen."""
-    url = google_auth_service.start_login(db, client)
+    if intent == "register":
+        url = google_auth_service.start_register(db, client)
+    else:
+        url = google_auth_service.start_login(db, client)
     response = RedirectResponse(url=url, status_code=status.HTTP_302_FOUND)
     _no_store(response)
     return response

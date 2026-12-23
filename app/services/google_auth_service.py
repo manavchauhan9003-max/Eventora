@@ -81,6 +81,10 @@ def start_login(db: Session, client: GoogleOIDCClient) -> str:
     return _create_authorization_flow(db, client, purpose="login")
 
 
+def start_register(db: Session, client: GoogleOIDCClient) -> str:
+    return _create_authorization_flow(db, client, purpose="register")
+
+
 def start_link(db: Session, current_user: User, client: GoogleOIDCClient) -> str:
     existing = oauth_repository.get_account_by_user_provider(
         db, current_user.id, PROVIDER_GOOGLE
@@ -110,7 +114,7 @@ def handle_callback(
 
     now = datetime.now(UTC)
     flow = oauth_repository.get_flow_by_hash_for_update(
-        db, hash_opaque_token(state), purposes=("login", "link")
+        db, hash_opaque_token(state), purposes=("login", "register", "link")
     )
     if flow is None or flow.consumed_at is not None or flow.expires_at <= now:
         raise GoogleAuthError("invalid_state")
@@ -141,7 +145,11 @@ def handle_callback(
 
     if purpose == "link":
         return _complete_link(db, link_user_id, identity.subject, identity.email)
-    return _complete_login(db, identity.subject, identity.email, identity.full_name)
+    if purpose == "register":
+        return _complete_register(db, identity.subject, identity.email, identity.full_name)
+    if purpose == "login":
+        return _complete_login(db, identity.subject, identity.email)
+    raise GoogleAuthError("invalid_state")
 
 
 def _complete_link(
@@ -194,61 +202,7 @@ def _complete_link(
     return build_frontend_redirect(linked=PROVIDER_GOOGLE)
 
 
-def _complete_login(
-    db: Session,
-    provider_subject: str,
-    provider_email: str,
-    full_name: str,
-) -> str:
-    account = oauth_repository.get_account_by_provider_subject(
-        db, PROVIDER_GOOGLE, provider_subject
-    )
-
-    if account is not None:
-        user = user_repository.get_by_id(db, account.user_id)
-        if user is None or not user.is_active:
-            raise GoogleAuthError("account_disabled")
-    else:
-        # Never silently link by email: require explicit authenticated linking.
-        if user_repository.get_by_email(db, provider_email) is not None:
-            raise GoogleAuthError("account_exists_link_required")
-
-        user = User(
-            full_name=full_name,
-            email=provider_email,
-            hashed_password=None,
-            role=UserRole.CUSTOMER,  # never grant organizer/admin via OAuth
-        )
-        try:
-            user_repository.add(db, user)
-            oauth_repository.add_account(
-                db,
-                OAuthAccount(
-                    user_id=user.id,
-                    provider=PROVIDER_GOOGLE,
-                    provider_subject=provider_subject,
-                    provider_email=provider_email,
-                ),
-            )
-            notification_service.notify_welcome(db, user)
-            db.flush()
-        except IntegrityError as exc:
-            db.rollback()
-            constraint = _constraint_name(exc)
-            if constraint == "uq_users_email":
-                raise GoogleAuthError("account_exists_link_required") from None
-            if constraint == "uq_oauth_accounts_provider_subject":
-                existing = oauth_repository.get_account_by_provider_subject(
-                    db, PROVIDER_GOOGLE, provider_subject
-                )
-                if existing is None:
-                    raise GoogleAuthError("provider_error") from None
-                user = user_repository.get_by_id(db, existing.user_id)
-                if user is None or not user.is_active:
-                    raise GoogleAuthError("account_disabled") from None
-            else:
-                raise
-
+def _issue_exchange_redirect(db: Session, user: User) -> str:
     # One-time opaque handoff code keeps Eventora JWTs out of URL query strings.
     raw_exchange_code = generate_opaque_token()
     oauth_repository.add_flow(
@@ -262,6 +216,77 @@ def _complete_login(
     )
     db.commit()
     return build_frontend_redirect(code=raw_exchange_code)
+
+
+def _complete_login(
+    db: Session,
+    provider_subject: str,
+    provider_email: str,
+) -> str:
+    account = oauth_repository.get_account_by_provider_subject(
+        db, PROVIDER_GOOGLE, provider_subject
+    )
+    if account is None:
+        # Never silently link by email: return an actionable error if email is already registered.
+        if user_repository.get_by_email(db, provider_email) is not None:
+            raise GoogleAuthError("account_exists_link_required")
+        raise GoogleAuthError("account_not_registered")
+
+    user = user_repository.get_by_id(db, account.user_id)
+    if user is None or not user.is_active:
+        raise GoogleAuthError("account_disabled")
+
+    return _issue_exchange_redirect(db, user)
+
+
+def _complete_register(
+    db: Session,
+    provider_subject: str,
+    provider_email: str,
+    full_name: str,
+) -> str:
+    # Never authenticate an existing Google account through the registration flow.
+    if (
+        oauth_repository.get_account_by_provider_subject(
+            db, PROVIDER_GOOGLE, provider_subject
+        )
+        is not None
+    ):
+        raise GoogleAuthError("account_already_registered")
+
+    # Never silently link by email: require existing email/password login instead.
+    if user_repository.get_by_email(db, provider_email) is not None:
+        raise GoogleAuthError("account_exists_link_required")
+
+    user = User(
+        full_name=full_name,
+        email=provider_email,
+        hashed_password=None,
+        role=UserRole.CUSTOMER,  # never grant organizer/admin via OAuth
+    )
+    try:
+        user_repository.add(db, user)
+        oauth_repository.add_account(
+            db,
+            OAuthAccount(
+                user_id=user.id,
+                provider=PROVIDER_GOOGLE,
+                provider_subject=provider_subject,
+                provider_email=provider_email,
+            ),
+        )
+        notification_service.notify_welcome(db, user)
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        constraint = _constraint_name(exc)
+        if constraint == "uq_users_email":
+            raise GoogleAuthError("account_exists_link_required") from None
+        if constraint == "uq_oauth_accounts_provider_subject":
+            raise GoogleAuthError("account_already_registered") from None
+        raise
+
+    return _issue_exchange_redirect(db, user)
 
 
 def exchange_code_for_tokens(db: Session, raw_code: str) -> TokenResponse:

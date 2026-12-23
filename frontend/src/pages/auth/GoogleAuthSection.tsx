@@ -1,4 +1,4 @@
-import { getGoogleStartUrl } from '@/api/auth';
+import { getGoogleStartUrl, type GoogleAuthIntent } from '@/api/auth';
 import { Button } from '@/components/ui/Button';
 
 export function GoogleIcon() {
@@ -25,12 +25,13 @@ export function GoogleIcon() {
 }
 
 interface GoogleAuthSectionProps {
+  intent: GoogleAuthIntent;
   loading: boolean;
   disabled: boolean;
   onStart: () => void;
 }
 
-export function GoogleAuthSection({ loading, disabled, onStart }: GoogleAuthSectionProps) {
+export function GoogleAuthSection({ intent, loading, disabled, onStart }: GoogleAuthSectionProps) {
   return (
     <>
       <div className="my-5 flex items-center gap-3" aria-hidden="true">
@@ -50,7 +51,7 @@ export function GoogleAuthSection({ loading, disabled, onStart }: GoogleAuthSect
         disabled={disabled}
         onClick={() => {
           onStart();
-          window.location.assign(getGoogleStartUrl());
+          window.location.assign(getGoogleStartUrl(intent));
         }}
       >
         {!loading && <GoogleIcon />}

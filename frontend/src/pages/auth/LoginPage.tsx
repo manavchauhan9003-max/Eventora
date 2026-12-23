@@ -96,6 +96,7 @@ export function LoginPage() {
           </form>
 
           <GoogleAuthSection
+            intent="login"
             loading={isGoogleRedirecting}
             disabled={isSubmitting}
             onStart={() => {
