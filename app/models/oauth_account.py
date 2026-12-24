@@ -42,7 +42,8 @@ class OAuthAccount(Base):
 class OAuthFlow(Base):
     """Short-lived server-side state for OIDC authorization and one-time token handoff.
 
-    Raw `state` and `exchange_code` values are never stored: only their SHA-256 hex digest.
+    Raw `state`, `exchange_code`, and browser-binding values are never stored:
+    only their SHA-256 hex digests.
     """
 
     __tablename__ = "oauth_flows"
@@ -56,6 +57,7 @@ class OAuthFlow(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     purpose: Mapped[str] = mapped_column(String(16))
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    browser_binding_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     nonce: Mapped[str | None] = mapped_column(String(64), nullable=True)
     code_verifier: Mapped[str | None] = mapped_column(String(128), nullable=True)
     user_id: Mapped[int | None] = mapped_column(
@@ -68,5 +70,5 @@ class OAuthFlow(Base):
     )
 
     def __repr__(self) -> str:
-        # Deliberately excludes token_hash, nonce, and code_verifier.
+        # Deliberately excludes token_hash, browser_binding_hash, nonce, and code_verifier.
         return f"<OAuthFlow id={self.id} purpose={self.purpose!r}>"

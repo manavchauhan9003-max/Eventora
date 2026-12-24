@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 
 from app.database.session import DbSession
@@ -27,6 +27,28 @@ def _no_store(response: Response) -> None:
     response.headers["Pragma"] = "no-cache"
 
 
+def _set_binding_cookie(response: Response, cookie_name: str, raw_binding: str) -> None:
+    response.set_cookie(
+        key=cookie_name,
+        value=raw_binding,
+        max_age=google_auth_service.OAUTH_BINDING_COOKIE_MAX_AGE,
+        path=google_auth_service.OAUTH_BINDING_COOKIE_PATH,
+        httponly=True,
+        secure=google_auth_service.oauth_binding_cookie_secure(),
+        samesite=google_auth_service.OAUTH_BINDING_COOKIE_SAMESITE,
+    )
+
+
+def _clear_binding_cookie(response: Response, cookie_name: str) -> None:
+    response.delete_cookie(
+        key=cookie_name,
+        path=google_auth_service.OAUTH_BINDING_COOKIE_PATH,
+        httponly=True,
+        secure=google_auth_service.oauth_binding_cookie_secure(),
+        samesite=google_auth_service.OAUTH_BINDING_COOKIE_SAMESITE,
+    )
+
+
 def _oidc_client() -> GoogleOIDCClient:
     try:
         return get_google_oidc_client()
@@ -48,16 +70,20 @@ def google_start(
 ):
     """Redirect the browser to Google's official OpenID Connect consent screen."""
     if intent == "register":
-        url = google_auth_service.start_register(db, client)
+        flow_start = google_auth_service.start_register(db, client)
     else:
-        url = google_auth_service.start_login(db, client)
-    response = RedirectResponse(url=url, status_code=status.HTTP_302_FOUND)
+        flow_start = google_auth_service.start_login(db, client)
+    response = RedirectResponse(
+        url=flow_start.authorization_url, status_code=status.HTTP_302_FOUND
+    )
+    _set_binding_cookie(response, flow_start.binding_cookie_name, flow_start.binding_value)
     _no_store(response)
     return response
 
 
 @router.get("/callback", dependencies=[limit_by_ip("token")])
 def google_callback(
+    request: Request,
     db: DbSession,
     client: OIDCClient,
     code: str | None = Query(default=None),
@@ -65,14 +91,28 @@ def google_callback(
     error: str | None = Query(default=None),
 ):
     """Validate Google's authorization response and redirect to the allowlisted frontend URL."""
+    cookie_name: str | None = None
+    browser_binding: str | None = None
+    if state and len(state) <= google_auth_service.MAX_CALLBACK_PARAM_LENGTH:
+        cookie_name = google_auth_service.oauth_binding_cookie_name(state)
+        browser_binding = request.cookies.get(cookie_name)
+    clear_cookie = True
     try:
         redirect_url = google_auth_service.handle_callback(
-            db, client, code=code, state=state, error=error
+            db,
+            client,
+            code=code,
+            state=state,
+            error=error,
+            browser_binding=browser_binding,
         )
     except google_auth_service.GoogleAuthError as exc:
+        clear_cookie = exc.clear_binding_cookie
         redirect_url = google_auth_service.build_frontend_redirect(error=exc.code)
 
     response = RedirectResponse(url=redirect_url, status_code=status.HTTP_302_FOUND)
+    if clear_cookie and cookie_name is not None:
+        _clear_binding_cookie(response, cookie_name)
     _no_store(response)
     return response
 
@@ -111,12 +151,13 @@ def google_link_start(
 ):
     """Begin explicit authenticated linking of a Google account to the current user."""
     try:
-        url = google_auth_service.start_link(db, current_user, client)
+        flow_start = google_auth_service.start_link(db, current_user, client)
     except google_auth_service.GoogleAuthError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Google account is already linked",
         ) from None
 
+    _set_binding_cookie(response, flow_start.binding_cookie_name, flow_start.binding_value)
     _no_store(response)
-    return GoogleLinkStartResponse(authorization_url=url)
+    return GoogleLinkStartResponse(authorization_url=flow_start.authorization_url)
