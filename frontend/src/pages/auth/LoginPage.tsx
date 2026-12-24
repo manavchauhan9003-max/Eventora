@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/Button';
 import { ErrorBanner } from '@/components/ui/Feedback';
 import { BrandLogo } from '@/components/layout/PublicLayout';
 import { getErrorMessage } from '@/lib/errors';
-import { getHomePathForRole } from '@/lib/format';
+import { resolvePostLoginRedirect } from '@/lib/redirect';
 
 const loginSchema = z.object({
   email: z.string().trim().email('Enter a valid email address'),
@@ -28,7 +28,7 @@ export function LoginPage() {
   const [serverError, setServerError] = useState<string | null>(null);
   const [isGoogleRedirecting, setIsGoogleRedirecting] = useState(false);
 
-  const from = (location.state as { from?: { pathname: string } } | null)?.from?.pathname;
+  const from = (location.state as { from?: unknown } | null)?.from;
 
   const {
     register,
@@ -37,7 +37,7 @@ export function LoginPage() {
   } = useForm<LoginForm>({ resolver: zodResolver(loginSchema) });
 
   if (isAuthenticated && user) {
-    return <Navigate to={from || getHomePathForRole(user.role)} replace />;
+    return <Navigate to={resolvePostLoginRedirect(from, user.role)} replace />;
   }
 
   const onSubmit = async (values: LoginForm) => {
@@ -45,7 +45,7 @@ export function LoginPage() {
     try {
       const loggedIn = await login(values.email, values.password);
       toast.success(`Welcome back, ${loggedIn.full_name}!`);
-      navigate(from || getHomePathForRole(loggedIn.role), { replace: true });
+      navigate(resolvePostLoginRedirect(from, loggedIn.role), { replace: true });
     } catch (err) {
       setServerError(getErrorMessage(err, 'Unable to sign in.'));
     }
