@@ -730,13 +730,31 @@ Exceeding a limit returns `429` with `Retry-After`.
 | Login | 5 per minute, and 20 per minute | IP + email, and IP |
 | Register | 5 per hour | IP |
 | Refresh, logout | 30 per minute | IP |
+| Google OAuth start | 20 per minute | IP |
+| Google OAuth callback | 20 per minute | IP |
+| Google OAuth code exchange | 20 per minute | IP |
+| Google OAuth account link start | 10 per minute | User |
 | Create booking, create payment | 10 per minute | User |
 | Validate and check in tickets | 120 per minute | Staff member |
 | Badly signed webhooks | 30 per minute | IP |
 
-Correctly signed webhooks are not limited. If Redis is unavailable, each process counts in its own
-memory, so limits are weaker but still apply. Behind a reverse proxy, start Uvicorn with
-`--forwarded-allow-ips="<proxy address>"`.
+Correctly signed webhooks are not limited. If Redis is unavailable, each process falls back to a
+bounded LRU in-memory counter (evicting expired entries first, then oldest entries — never wiping
+all active counters).
+
+Behind a reverse proxy, configure proxy trust in **one layer only** (Uvicorn's
+`ProxyHeadersMiddleware` overwrites `scope["client"]` without keeping the original socket peer IP,
+so enabling both layers with mismatched trust lists can misidentify the client IP):
+
+- **Option A — App-level trust (recommended):** Start Uvicorn with `--no-proxy-headers` and set
+  `TRUSTED_PROXY_IPS="<exact proxy IP(s) or CIDR(s)>"` (uses strict right-to-left
+  `X-Forwarded-For` validation and normalizes IPv4-mapped IPv6 addresses).
+- **Option B — Uvicorn layer (when `X-Forwarded-Proto` rewriting is also needed):** Start Uvicorn
+  with `--forwarded-allow-ips="<exact proxy IP(s) or CIDR(s)>"` and leave `TRUSTED_PROXY_IPS`
+  empty.
+
+Never use `*` or `/0` in either setting. Note that Uvicorn enables `ProxyHeadersMiddleware`
+trusting `127.0.0.1` by default unless `--no-proxy-headers` is passed.
 
 ### Health and monitoring
 

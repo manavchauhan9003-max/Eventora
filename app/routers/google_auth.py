@@ -62,7 +62,7 @@ def _oidc_client() -> GoogleOIDCClient:
 OIDCClient = Annotated[GoogleOIDCClient, Depends(_oidc_client)]
 
 
-@router.get("/start", dependencies=[limit_by_ip("token")])
+@router.get("/start", dependencies=[limit_by_ip("oauth_start")])
 def google_start(
     db: DbSession,
     client: OIDCClient,
@@ -81,7 +81,7 @@ def google_start(
     return response
 
 
-@router.get("/callback", dependencies=[limit_by_ip("token")])
+@router.get("/callback", dependencies=[limit_by_ip("oauth_callback")])
 def google_callback(
     request: Request,
     db: DbSession,
@@ -117,7 +117,7 @@ def google_callback(
     return response
 
 
-@router.post("/exchange", response_model=TokenResponse, dependencies=[limit_by_ip("token")])
+@router.post("/exchange", response_model=TokenResponse, dependencies=[limit_by_ip("oauth_exchange")])
 def google_exchange(payload: GoogleExchangeRequest, db: DbSession, response: Response):
     """Exchange a one-time handoff code for Eventora access and refresh tokens."""
     try:
@@ -141,7 +141,7 @@ def google_exchange(payload: GoogleExchangeRequest, db: DbSession, response: Res
 @router.post(
     "/link/start",
     response_model=GoogleLinkStartResponse,
-    dependencies=[limit_by_user("token")],
+    dependencies=[limit_by_user("oauth_link")],
 )
 def google_link_start(
     current_user: CurrentUser,

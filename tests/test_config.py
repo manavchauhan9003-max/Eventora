@@ -10,6 +10,7 @@ OPTIONAL_ENV_VARS = (
     "REDIS_ENABLED", "REDIS_HOST", "REDIS_PORT", "REDIS_DB", "REDIS_PASSWORD",
     "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET",
     "RAZORPAY_TIMEOUT_SECONDS", "PAYMENT_WINDOW_MINUTES","CORS_ORIGINS", "ALLOWED_HOSTS",
+    "TRUSTED_PROXY_IPS",
     "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI",
     "GOOGLE_FRONTEND_CALLBACK_URL", "GOOGLE_OAUTH_TIMEOUT_SECONDS",
 )
@@ -410,3 +411,19 @@ def test_allowed_hosts_rejects_malformed_entries(bad_hosts: str) -> None:
     with pytest.raises(ValidationError, match="valid hostnames or IP addresses"):
         make_settings(**PROD_BASE, allowed_hosts=bad_hosts)
 
+
+# --------------------------------------------------------------- TRUSTED_PROXY_IPS
+def test_trusted_proxy_ips_defaults_to_empty_and_normalizes_cidrs() -> None:
+    assert make_settings().trusted_proxy_networks == ()
+    settings = make_settings(trusted_proxy_ips=" 10.0.0.1 , 192.168.1.5/24 , ::1 ")
+    assert [str(n) for n in settings.trusted_proxy_networks] == [
+        "10.0.0.1/32",
+        "192.168.1.0/24",
+        "::1/128",
+    ]
+
+
+@pytest.mark.parametrize("bad_proxies", ["*", "0.0.0.0/0", "::/0", "proxy.example.com", "999.0.0.1", "fe80::1%eth0"])
+def test_trusted_proxy_ips_rejects_unsafe_or_invalid_values(bad_proxies: str) -> None:
+    with pytest.raises(ValidationError):
+        make_settings(trusted_proxy_ips=bad_proxies)

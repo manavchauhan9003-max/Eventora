@@ -134,11 +134,22 @@ class Settings(BaseSettings):
     rate_limit_login: str = "5/60"  # per address and email
     rate_limit_login_ip: str = "20/60"
     rate_limit_register: str = "5/3600"
-    rate_limit_token: str = "30/60"  # refresh and logout
+    rate_limit_token: str = "30/60"  # refresh and logout (per IP)
+    rate_limit_oauth_start: str = "20/60"  # Google OAuth start (per IP)
+    rate_limit_oauth_callback: str = "20/60"  # Google OAuth callback (per IP)
+    rate_limit_oauth_exchange: str = "20/60"  # Google OAuth code exchange (per IP)
+    rate_limit_oauth_link: str = "10/60"  # Google account linking start (per user)
     rate_limit_booking: str = "10/60"  # per user
     rate_limit_payment: str = "10/60"  # per user
     rate_limit_scan: str = "120/60"  # per staff member
     rate_limit_webhook_invalid: str = "30/60"  # badly signed webhooks only
+
+    # Reverse-proxy IP addresses or CIDR networks allowed to supply X-Forwarded-For.
+    # Empty (default) = trust NO forwarded headers at the app layer.
+    # Configure proxy trust in ONE layer only (see README.md): either Uvicorn
+    # `--no-proxy-headers` + `TRUSTED_PROXY_IPS`, or Uvicorn `--forwarded-allow-ips`
+    # with `TRUSTED_PROXY_IPS` left empty.
+    trusted_proxy_ips: str = ""
 
     # Host names this API answers to, comma-separated. Empty = any.
     allowed_hosts: str = ""
@@ -248,6 +259,8 @@ class Settings(BaseSettings):
 
     @field_validator(
         "rate_limit_login", "rate_limit_login_ip", "rate_limit_register", "rate_limit_token",
+        "rate_limit_oauth_start", "rate_limit_oauth_callback", "rate_limit_oauth_exchange",
+        "rate_limit_oauth_link",
         "rate_limit_booking", "rate_limit_payment", "rate_limit_scan",
         "rate_limit_webhook_invalid",
     )
@@ -261,6 +274,30 @@ class Settings(BaseSettings):
     def rate_limit(self, bucket: str) -> tuple[int, int]:
         count, seconds = getattr(self, f"rate_limit_{bucket}").split("/")
         return int(count), int(seconds)
+
+    @field_validator("trusted_proxy_ips")
+    @classmethod
+    def _validate_trusted_proxy_ips(cls, value: str) -> str:
+        entries: list[str] = []
+        for raw in (part.strip() for part in value.split(",") if part.strip()):
+            if "*" in raw or "%" in raw:
+                raise ValueError("TRUSTED_PROXY_IPS must contain explicit IP addresses or CIDR networks")
+            try:
+                network = ipaddress.ip_network(raw, strict=False)
+            except ValueError:
+                raise ValueError("TRUSTED_PROXY_IPS entries must be valid IP addresses or CIDR networks") from None
+            if network.prefixlen == 0:
+                raise ValueError("TRUSTED_PROXY_IPS must not trust all IP addresses (/0)")
+            entries.append(str(network))
+        return ",".join(entries)
+
+    @property
+    def trusted_proxy_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        return tuple(
+            ipaddress.ip_network(part, strict=False)
+            for part in self.trusted_proxy_ips.split(",")
+            if part
+        )
 
     @field_validator("allowed_hosts")
     @classmethod
