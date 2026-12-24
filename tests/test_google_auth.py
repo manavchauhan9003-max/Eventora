@@ -912,6 +912,7 @@ def test_binding_cookie_uses_secure_in_production_and_https(
     # Production environment always enables Secure.
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("DEBUG", "false")
+    monkeypatch.setenv("ALLOWED_HOSTS", "api.example.com")
     monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
     monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_live_unittests")
     monkeypatch.setenv("GOOGLE_REDIRECT_URI", "https://api.example.com/api/v1/auth/google/callback")

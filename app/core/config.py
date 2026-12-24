@@ -1,5 +1,7 @@
 from functools import lru_cache
+import ipaddress
 from pathlib import Path
+import re
 from typing import Literal
 from urllib.parse import quote
 from pydantic import EmailStr, Field, SecretStr, field_validator, model_validator
@@ -10,6 +12,38 @@ from sqlalchemy.engine import URL
 BASE_DIR = Path(__file__).resolve().parents[2]
 
 MIN_SECRET_KEY_LENGTH = 32
+_HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+
+
+def _normalize_and_validate_host(raw: str) -> str:
+    """Validate a single ALLOWED_HOSTS entry as a hostname or IP address."""
+    host = raw.strip()
+    if "*" in host:
+        raise ValueError("ALLOWED_HOSTS must not contain wildcard entries")
+    if "%" in host:
+        raise ValueError("ALLOWED_HOSTS entries must be valid hostnames or IP addresses")
+    if host.startswith("[") and host.endswith("]"):
+        try:
+            addr = ipaddress.IPv6Address(host[1:-1])
+        except ValueError:
+            raise ValueError(
+                "ALLOWED_HOSTS entries must be valid hostnames or IP addresses"
+            ) from None
+        return f"[{addr}]"
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return f"[{addr}]" if isinstance(addr, ipaddress.IPv6Address) else str(addr)
+    if len(host) > 253 or host.startswith(".") or host.endswith("."):
+        raise ValueError("ALLOWED_HOSTS entries must be valid hostnames or IP addresses")
+    labels = host.split(".")
+    if all(label.isdecimal() for label in labels):
+        raise ValueError("ALLOWED_HOSTS entries must be valid hostnames or IP addresses")
+    if not all(_HOST_LABEL_RE.fullmatch(label) for label in labels):
+        raise ValueError("ALLOWED_HOSTS entries must be valid hostnames or IP addresses")
+    return host.lower()
 
 
 class Settings(BaseSettings):
@@ -228,9 +262,19 @@ class Settings(BaseSettings):
         count, seconds = getattr(self, f"rate_limit_{bucket}").split("/")
         return int(count), int(seconds)
 
+    @field_validator("allowed_hosts")
+    @classmethod
+    def _allowed_hosts_are_valid(cls, value: str) -> str:
+        hosts = [
+            _normalize_and_validate_host(part)
+            for part in value.split(",")
+            if part.strip()
+        ]
+        return ",".join(hosts)
+
     @property
     def allowed_host_list(self) -> list[str]:
-        return [part.strip() for part in self.allowed_hosts.split(",") if part.strip()]
+        return [part for part in self.allowed_hosts.split(",") if part]
 
     @model_validator(mode="after")
     def _check_production_safety(self) -> "Settings":
@@ -239,6 +283,8 @@ class Settings(BaseSettings):
                 raise ValueError("DEBUG must be false in production")
             if self.secret_key.get_secret_value() == self.qr_signing_key.get_secret_value():
                 raise ValueError("SECRET_KEY and QR_SIGNING_KEY must be different")
+            if not self.allowed_host_list:
+                raise ValueError("ALLOWED_HOSTS must be set in production")
         return self
     @field_validator("cors_origins")
     @classmethod

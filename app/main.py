@@ -30,7 +30,7 @@ app = FastAPI(
 register_error_handlers(app)
 configure_cors(app, settings.cors_origin_list)
 app.add_middleware(RequestContextMiddleware)
-if settings.allowed_host_list:
+if production or settings.allowed_host_list:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_host_list)
 app.add_middleware(SecurityHeadersMiddleware, hsts=production)  # added last = outermost
 
