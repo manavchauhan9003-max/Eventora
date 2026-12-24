@@ -1,5 +1,8 @@
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
+import unicodedata
 
 import jwt
 from pwdlib import PasswordHash
@@ -13,22 +16,42 @@ from app.core.config import get_settings
 MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_LENGTH = 128
 ACCESS_TOKEN_TYPE = "access"
+COMMON_PASSWORDS_PATH = Path(__file__).resolve().parent / "common_passwords.txt"
+_COMMON_PASSWORD_ERROR = "This password is too common. Choose a different password."
+_TRAILING_WEAK_PUNCTUATION = "!@#$%^&*?."
 
-# Tiny denylist; extend later or replace with a breached-password check.
-_COMMON_PASSWORDS = frozenset(
-    {
-        "password1",
-        "password123",
-        "12345678",
-        "123456789",
-        "1234567890",
-        "qwerty123",
-        "iloveyou1",
-        "admin123",
-        "welcome1",
-        "letmein123",
-    }
-)
+
+def _normalize_for_denylist(password: str) -> str:
+    """Normalize a password strictly for denylist lookup (never for hashing)."""
+    return unicodedata.normalize("NFKC", password).strip().casefold()
+
+
+@lru_cache(maxsize=1)
+def load_common_passwords() -> frozenset[str]:
+    """Load the locally maintained, normalized common-password denylist."""
+    entries: set[str] = set()
+    with COMMON_PASSWORDS_PATH.open(encoding="utf-8") as handle:
+        for line in handle:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            entries.add(_normalize_for_denylist(stripped))
+    if not entries:
+        raise RuntimeError("Common password denylist is empty")
+    return frozenset(entries)
+
+
+def _is_common_password(password: str) -> bool:
+    denylist = load_common_passwords()
+    normalized = _normalize_for_denylist(password)
+    if normalized in denylist:
+        return True
+    trimmed_suffix = normalized.rstrip(_TRAILING_WEAK_PUNCTUATION)
+    return (
+        trimmed_suffix != normalized
+        and len(trimmed_suffix) >= MIN_PASSWORD_LENGTH
+        and trimmed_suffix in denylist
+    )
 
 # recommended() = Argon2id with the library's default parameters.
 _password_hash = PasswordHash.recommended()
@@ -53,8 +76,8 @@ def validate_password_strength(password: str) -> None:
         raise WeakPasswordError("Password must contain at least one letter")
     if not any(ch.isdigit() for ch in password):
         raise WeakPasswordError("Password must contain at least one digit")
-    if password.lower() in _COMMON_PASSWORDS:
-        raise WeakPasswordError("Password is too common")
+    if _is_common_password(password):
+        raise WeakPasswordError(_COMMON_PASSWORD_ERROR)
 
 
 def hash_password(password: str) -> str:

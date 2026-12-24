@@ -25,6 +25,7 @@ def _client() -> redis.Redis:
         socket_connect_timeout=1,   # a dead Redis must never hang a request
         socket_timeout=1,
         decode_responses=True,
+        ssl=settings.redis_ssl,
     )
 
 

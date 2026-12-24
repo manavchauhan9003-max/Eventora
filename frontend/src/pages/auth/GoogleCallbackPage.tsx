@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -7,7 +7,7 @@ import { BrandLogo } from '@/components/layout/PublicLayout';
 import { Button } from '@/components/ui/Button';
 import { ErrorBanner } from '@/components/ui/Feedback';
 import { getErrorMessage, parseApiError } from '@/lib/errors';
-import { getHomePathForRole } from '@/lib/format';
+import { resolvePostLoginRedirect } from '@/lib/redirect';
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   oauth_cancelled: 'Google sign-in was cancelled. No changes were made to your account.',
@@ -41,9 +41,11 @@ function getOAuthErrorMessage(code: string | null): string {
 
 export function GoogleCallbackPage() {
   const { loginWithGoogleCode } = useAuth();
+  const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [errorState, setErrorState] = useState<OAuthErrorState | null>(null);
+  const fromRef = useRef<unknown>((location.state as { from?: unknown } | null)?.from);
 
   // Capture query params once so stripping browser history does not drop them on StrictMode remount.
   const initialParamsRef = useRef<{ code: string | null; error: string | null } | null>(null);
@@ -77,7 +79,9 @@ export function GoogleCallbackPage() {
       .then((authenticatedUser) => {
         if (!active) return;
         toast.success(`Welcome, ${authenticatedUser.full_name}!`);
-        navigate(getHomePathForRole(authenticatedUser.role), { replace: true });
+        navigate(resolvePostLoginRedirect(fromRef.current, authenticatedUser.role), {
+          replace: true,
+        });
       })
       .catch((err) => {
         if (!active) return;

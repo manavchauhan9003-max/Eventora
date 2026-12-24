@@ -1,5 +1,7 @@
 from functools import lru_cache
+import ipaddress
 from pathlib import Path
+import re
 from typing import Literal
 from urllib.parse import quote
 from pydantic import EmailStr, Field, SecretStr, field_validator, model_validator
@@ -10,6 +12,38 @@ from sqlalchemy.engine import URL
 BASE_DIR = Path(__file__).resolve().parents[2]
 
 MIN_SECRET_KEY_LENGTH = 32
+_HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+
+
+def _normalize_and_validate_host(raw: str) -> str:
+    """Validate a single ALLOWED_HOSTS entry as a hostname or IP address."""
+    host = raw.strip()
+    if "*" in host:
+        raise ValueError("ALLOWED_HOSTS must not contain wildcard entries")
+    if "%" in host:
+        raise ValueError("ALLOWED_HOSTS entries must be valid hostnames or IP addresses")
+    if host.startswith("[") and host.endswith("]"):
+        try:
+            addr = ipaddress.IPv6Address(host[1:-1])
+        except ValueError:
+            raise ValueError(
+                "ALLOWED_HOSTS entries must be valid hostnames or IP addresses"
+            ) from None
+        return f"[{addr}]"
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return f"[{addr}]" if isinstance(addr, ipaddress.IPv6Address) else str(addr)
+    if len(host) > 253 or host.startswith(".") or host.endswith("."):
+        raise ValueError("ALLOWED_HOSTS entries must be valid hostnames or IP addresses")
+    labels = host.split(".")
+    if all(label.isdecimal() for label in labels):
+        raise ValueError("ALLOWED_HOSTS entries must be valid hostnames or IP addresses")
+    if not all(_HOST_LABEL_RE.fullmatch(label) for label in labels):
+        raise ValueError("ALLOWED_HOSTS entries must be valid hostnames or IP addresses")
+    return host.lower()
 
 
 class Settings(BaseSettings):
@@ -55,6 +89,7 @@ class Settings(BaseSettings):
 
     # Redis (optional helper: PostgreSQL stays the source of truth)
     redis_enabled: bool = False
+    redis_ssl: bool = False
     redis_host: str = "localhost"
     redis_port: int = Field(default=6379, ge=1, le=65535)
     redis_db: int = Field(default=0, ge=0, le=15)
@@ -66,7 +101,7 @@ class Settings(BaseSettings):
     # Hours before an event starts at which ticket holders are reminded, e.g. "168,24".
     reminder_offsets_hours: str = "24"
 
-    # Razorpay (all optional outside production; the payment endpoints answer 503 until configured)
+    # Razorpay (optional; the payment endpoints answer 503 until configured)
     razorpay_key_id: str | None = None
     razorpay_key_secret: SecretStr | None = None
     razorpay_webhook_secret: SecretStr | None = None
@@ -100,11 +135,22 @@ class Settings(BaseSettings):
     rate_limit_login: str = "5/60"  # per address and email
     rate_limit_login_ip: str = "20/60"
     rate_limit_register: str = "5/3600"
-    rate_limit_token: str = "30/60"  # refresh and logout
+    rate_limit_token: str = "30/60"  # refresh and logout (per IP)
+    rate_limit_oauth_start: str = "20/60"  # Google OAuth start (per IP)
+    rate_limit_oauth_callback: str = "20/60"  # Google OAuth callback (per IP)
+    rate_limit_oauth_exchange: str = "20/60"  # Google OAuth code exchange (per IP)
+    rate_limit_oauth_link: str = "10/60"  # Google account linking start (per user)
     rate_limit_booking: str = "10/60"  # per user
     rate_limit_payment: str = "10/60"  # per user
     rate_limit_scan: str = "120/60"  # per staff member
     rate_limit_webhook_invalid: str = "30/60"  # badly signed webhooks only
+
+    # Reverse-proxy IP addresses or CIDR networks allowed to supply X-Forwarded-For.
+    # Empty (default) = trust NO forwarded headers at the app layer.
+    # Configure proxy trust in ONE layer only (see README.md): either Uvicorn
+    # `--no-proxy-headers` + `TRUSTED_PROXY_IPS`, or Uvicorn `--forwarded-allow-ips`
+    # with `TRUSTED_PROXY_IPS` left empty.
+    trusted_proxy_ips: str = ""
 
     # Host names this API answers to, comma-separated. Empty = any.
     allowed_hosts: str = ""
@@ -161,7 +207,13 @@ class Settings(BaseSettings):
     def celery_broker_url(self) -> str:
         password = self.redis_password.get_secret_value() if self.redis_password else ""
         auth = f":{quote(password, safe='')}@" if password else ""
-        return f"redis://{auth}{self.redis_host}:{self.redis_port}/{self.celery_redis_db}"
+        scheme = "rediss" if self.redis_ssl else "redis"
+        url = f"{scheme}://{auth}{self.redis_host}:{self.redis_port}/{self.celery_redis_db}"
+
+        if self.redis_ssl:
+            url += "?ssl_cert_reqs=required"
+
+        return url
 
     @field_validator(
         "razorpay_key_id", "razorpay_key_secret", "razorpay_webhook_secret", mode="before"
@@ -175,8 +227,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_razorpay_settings(self) -> "Settings":
-        key_id, key_secret = self.razorpay_key_id, self.razorpay_key_secret
-        if (key_id is None) != (key_secret is None):
+        key_id = self.razorpay_key_id
+        key_secret = self.razorpay_key_secret
+        webhook_secret = self.razorpay_webhook_secret
+        if self.environment == "production":
+            values = (key_id, key_secret, webhook_secret)
+            if any(v is not None for v in values) and not all(v is not None for v in values):
+                raise ValueError(
+                    "RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, and RAZORPAY_WEBHOOK_SECRET "
+                    "must all be set together in production, or all left unset"
+                )
+        elif (key_id is None) != (key_secret is None):
             raise ValueError("RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must be set together")
         if key_id is not None:
             expected = "rzp_live_" if self.environment == "production" else "rzp_test_"
@@ -184,10 +245,6 @@ class Settings(BaseSettings):
                 raise ValueError(
                     f"RAZORPAY_KEY_ID must start with '{expected}' when ENVIRONMENT={self.environment}"
                 )
-        if self.environment == "production" and (
-            key_id is None or self.razorpay_webhook_secret is None
-        ):
-            raise ValueError("Razorpay keys and the webhook secret are required in production")
         return self
 
     @property
@@ -214,6 +271,8 @@ class Settings(BaseSettings):
 
     @field_validator(
         "rate_limit_login", "rate_limit_login_ip", "rate_limit_register", "rate_limit_token",
+        "rate_limit_oauth_start", "rate_limit_oauth_callback", "rate_limit_oauth_exchange",
+        "rate_limit_oauth_link",
         "rate_limit_booking", "rate_limit_payment", "rate_limit_scan",
         "rate_limit_webhook_invalid",
     )
@@ -228,9 +287,43 @@ class Settings(BaseSettings):
         count, seconds = getattr(self, f"rate_limit_{bucket}").split("/")
         return int(count), int(seconds)
 
+    @field_validator("trusted_proxy_ips")
+    @classmethod
+    def _validate_trusted_proxy_ips(cls, value: str) -> str:
+        entries: list[str] = []
+        for raw in (part.strip() for part in value.split(",") if part.strip()):
+            if "*" in raw or "%" in raw:
+                raise ValueError("TRUSTED_PROXY_IPS must contain explicit IP addresses or CIDR networks")
+            try:
+                network = ipaddress.ip_network(raw, strict=False)
+            except ValueError:
+                raise ValueError("TRUSTED_PROXY_IPS entries must be valid IP addresses or CIDR networks") from None
+            if network.prefixlen == 0:
+                raise ValueError("TRUSTED_PROXY_IPS must not trust all IP addresses (/0)")
+            entries.append(str(network))
+        return ",".join(entries)
+
+    @property
+    def trusted_proxy_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        return tuple(
+            ipaddress.ip_network(part, strict=False)
+            for part in self.trusted_proxy_ips.split(",")
+            if part
+        )
+
+    @field_validator("allowed_hosts")
+    @classmethod
+    def _allowed_hosts_are_valid(cls, value: str) -> str:
+        hosts = [
+            _normalize_and_validate_host(part)
+            for part in value.split(",")
+            if part.strip()
+        ]
+        return ",".join(hosts)
+
     @property
     def allowed_host_list(self) -> list[str]:
-        return [part.strip() for part in self.allowed_hosts.split(",") if part.strip()]
+        return [part for part in self.allowed_hosts.split(",") if part]
 
     @model_validator(mode="after")
     def _check_production_safety(self) -> "Settings":
@@ -239,6 +332,8 @@ class Settings(BaseSettings):
                 raise ValueError("DEBUG must be false in production")
             if self.secret_key.get_secret_value() == self.qr_signing_key.get_secret_value():
                 raise ValueError("SECRET_KEY and QR_SIGNING_KEY must be different")
+            if not self.allowed_host_list:
+                raise ValueError("ALLOWED_HOSTS must be set in production")
         return self
     @field_validator("cors_origins")
     @classmethod

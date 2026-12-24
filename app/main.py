@@ -1,7 +1,10 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app.core.config import get_settings
 from app.core.error_handlers import register_error_handlers
+from app.core.security import load_common_passwords
 from app.routers import admin, admin_events, auth, categories, events, google_auth, system, ticket_type, bookings, payments, webhooks, admin_refunds, tickets, ticket_scan,event_tickets,admin_tickets,organizer_analytics, admin_analytics,admin_system
 from app.core.cors import configure_cors
 
@@ -16,11 +19,19 @@ settings = get_settings()
 production = settings.environment == "production"
 configure_logging()
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Fail fast on startup if the password denylist is missing, unreadable, or empty.
+    load_common_passwords()
+    yield
+
+
 app = FastAPI(
     title=settings.app_name,
     description="Event booking and management platform for customers, organizers and administrators.",
     version="0.1.0",
     debug=settings.debug and settings.environment == "development",
+    lifespan=lifespan,
     # The interactive docs describe every endpoint: not for the public internet.
     docs_url=None if production else "/docs",
     redoc_url=None if production else "/redoc",
@@ -30,7 +41,7 @@ app = FastAPI(
 register_error_handlers(app)
 configure_cors(app, settings.cors_origin_list)
 app.add_middleware(RequestContextMiddleware)
-if settings.allowed_host_list:
+if production or settings.allowed_host_list:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_host_list)
 app.add_middleware(SecurityHeadersMiddleware, hsts=production)  # added last = outermost
 

@@ -7,9 +7,10 @@ REQUIRED_ENV_VARS = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "SECRE
 OPTIONAL_ENV_VARS = (
     "ACCESS_TOKEN_EXPIRE_MINUTES", "JWT_ISSUER", "JWT_ALGORITHM", "ENVIRONMENT",
     "BOOKING_HOLD_MINUTES", "BOOKING_MAX_ITEMS", "BOOKING_MAX_QUANTITY_PER_ITEM",
-    "REDIS_ENABLED", "REDIS_HOST", "REDIS_PORT", "REDIS_DB", "REDIS_PASSWORD",
+    "REDIS_ENABLED", "REDIS_HOST", "REDIS_PORT", "REDIS_DB", "REDIS_PASSWORD","REDIS_SSL",
     "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET",
-    "RAZORPAY_TIMEOUT_SECONDS", "PAYMENT_WINDOW_MINUTES","CORS_ORIGINS",
+    "RAZORPAY_TIMEOUT_SECONDS", "PAYMENT_WINDOW_MINUTES","CORS_ORIGINS", "ALLOWED_HOSTS",
+    "TRUSTED_PROXY_IPS",
     "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI",
     "GOOGLE_FRONTEND_CALLBACK_URL", "GOOGLE_OAUTH_TIMEOUT_SECONDS",
 )
@@ -108,6 +109,27 @@ def test_booking_and_redis_defaults() -> None:
     assert settings.redis_enabled is False
     assert settings.redis_db == 0
     assert settings.redis_password is None
+    assert settings.redis_ssl is False
+
+def test_celery_broker_url_uses_redis_without_ssl_by_default() -> None:
+    settings = make_settings()
+
+    assert settings.celery_broker_url == "redis://localhost:6379/14"
+
+
+def test_celery_broker_url_uses_rediss_with_verified_tls() -> None:
+    settings = make_settings(
+        redis_ssl=True,
+        redis_host="example.upstash.io",
+        redis_port=6379,
+        redis_password="p@ss/word",
+        celery_redis_db=1,
+    )
+
+    assert settings.celery_broker_url == (
+        "rediss://:p%40ss%2Fword@example.upstash.io:6379/1"
+        "?ssl_cert_reqs=required"
+    )
 
 
 @pytest.mark.parametrize(
@@ -173,20 +195,73 @@ def test_key_id_and_secret_must_come_together(overrides) -> None:
         ("development", "not-a-razorpay-key", None, False),
         ("production", "rzp_live_abc", "whsec-value", True),
         ("production", "rzp_test_abc", "whsec-value", False),  # a test key must never run in production
-        ("production", "rzp_live_abc", None, False),     # webhook secret required
-        ("production", None, None, False),               # keys required
+        ("production", "rzp_live_abc", None, False),     # partial config rejected in production
+        ("production", None, None, True),                # all unset disables Razorpay in production
     ],
 )
 def test_razorpay_keys_must_match_the_environment(environment, key_id, webhook_secret, valid) -> None:
     overrides = {"environment": environment, "razorpay_webhook_secret": webhook_secret}
+    if environment == "production":
+        overrides["allowed_hosts"] = "api.example.com"
     if key_id:
         overrides.update(razorpay_key_id=key_id, razorpay_key_secret="s3cret")
 
     if valid:
-        make_settings(**overrides)
+        settings = make_settings(**overrides)
+        assert settings.razorpay_enabled is (key_id is not None)
     else:
         with pytest.raises(ValidationError):
             make_settings(**overrides)
+
+
+def test_production_allows_all_razorpay_settings_unset() -> None:
+    settings = make_settings(environment="production", allowed_hosts="api.example.com")
+    assert settings.razorpay_enabled is False
+    assert settings.razorpay_key_id is None
+    assert settings.razorpay_key_secret is None
+    assert settings.razorpay_webhook_secret is None
+
+    blank = make_settings(
+        environment="production",
+        allowed_hosts="api.example.com",
+        razorpay_key_id="  ",
+        razorpay_key_secret="",
+        razorpay_webhook_secret=" ",
+    )
+    assert blank.razorpay_enabled is False
+    assert blank.razorpay_key_id is None
+    assert blank.razorpay_key_secret is None
+    assert blank.razorpay_webhook_secret is None
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"razorpay_key_id": "rzp_live_abc"},
+        {"razorpay_key_secret": "key-secret-marker"},
+        {"razorpay_webhook_secret": "webhook-secret-marker"},
+        {"razorpay_key_id": "rzp_live_abc", "razorpay_key_secret": "key-secret-marker"},
+        {"razorpay_key_id": "rzp_live_abc", "razorpay_webhook_secret": "webhook-secret-marker"},
+        {"razorpay_key_secret": "key-secret-marker", "razorpay_webhook_secret": "webhook-secret-marker"},
+    ],
+)
+def test_production_rejects_partial_razorpay_settings(overrides) -> None:
+    with pytest.raises(ValidationError, match="must all be set together in production") as exc_info:
+        make_settings(environment="production", allowed_hosts="api.example.com", **overrides)
+    error_text = str(exc_info.value)
+    assert "key-secret-marker" not in error_text
+    assert "webhook-secret-marker" not in error_text
+
+
+def test_production_accepts_complete_live_razorpay_settings() -> None:
+    settings = make_settings(
+        environment="production",
+        allowed_hosts="api.example.com",
+        razorpay_key_id="rzp_live_abc",
+        razorpay_key_secret="key-secret-marker",
+        razorpay_webhook_secret="webhook-secret-marker",
+    )
+    assert settings.razorpay_enabled is True
 
 
 def test_razorpay_secrets_are_masked_and_never_in_error_text() -> None:
@@ -231,10 +306,12 @@ def test_production_cors_must_use_https() -> None:
     with pytest.raises(ValidationError):
         make_settings(
             environment="production", cors_origins="http://app.example.com",
+            allowed_hosts="api.example.com",
             razorpay_key_id="rzp_live_abc", razorpay_key_secret="s", razorpay_webhook_secret="w",
         )
     make_settings(
         environment="production", cors_origins="https://app.example.com",
+        allowed_hosts="api.example.com",
         razorpay_key_id="rzp_live_abc", razorpay_key_secret="s", razorpay_webhook_secret="w",
     )
 
@@ -310,6 +387,7 @@ def test_google_oauth_rejects_unsafe_urls(bad_url: str) -> None:
 def test_google_oauth_requires_https_in_production() -> None:
     prod_base = {
         "environment": "production",
+        "allowed_hosts": "api.example.com",
         "razorpay_key_id": "rzp_live_abc",
         "razorpay_key_secret": "s",
         "razorpay_webhook_secret": "w",
@@ -325,3 +403,99 @@ def test_google_oauth_requires_https_in_production() -> None:
         google_frontend_callback_url="https://app.example.com/login",
     )
     assert settings.google_oauth_enabled is True
+
+
+# --------------------------------------------------------------- ALLOWED_HOSTS
+PROD_BASE = {
+    "environment": "production",
+    "debug": False,
+    "razorpay_key_id": "rzp_live_abc",
+    "razorpay_key_secret": "s",
+    "razorpay_webhook_secret": "w",
+}
+
+
+def test_development_allows_empty_allowed_hosts() -> None:
+    settings = make_settings(environment="development")
+    assert settings.allowed_host_list == []
+
+    testing_settings = make_settings(environment="testing", allowed_hosts="   ")
+    assert testing_settings.allowed_host_list == []
+
+
+def test_production_rejects_missing_or_empty_allowed_hosts() -> None:
+    with pytest.raises(ValidationError, match="ALLOWED_HOSTS must be set in production"):
+        make_settings(**PROD_BASE)
+    for empty in ("", "   ", " , , "):
+        with pytest.raises(ValidationError, match="ALLOWED_HOSTS must be set in production"):
+            make_settings(**PROD_BASE, allowed_hosts=empty)
+
+
+def test_production_accepts_valid_hostnames_and_ips() -> None:
+    settings = make_settings(
+        **PROD_BASE,
+        allowed_hosts=" API.Example.COM , 127.0.0.1 , ::1 , [2001:db8::1] , backend ",
+    )
+    assert settings.allowed_host_list == [
+        "api.example.com",
+        "127.0.0.1",
+        "[::1]",
+        "[2001:db8::1]",
+        "backend",
+    ]
+
+
+@pytest.mark.parametrize(
+    "bad_hosts",
+    [
+        "*",
+        "api.example.com,*",
+        "*.example.com",
+        "api.*.example.com",
+    ],
+)
+def test_production_rejects_wildcard_allowed_hosts(bad_hosts: str) -> None:
+    with pytest.raises(ValidationError, match="wildcard"):
+        make_settings(**PROD_BASE, allowed_hosts=bad_hosts)
+
+
+@pytest.mark.parametrize(
+    "bad_hosts",
+    [
+        "http://api.example.com",
+        "https://api.example.com",
+        "api.example.com/path",
+        "api.example.com:8000",
+        "999.999.999.999",
+        "1.2.3",
+        "12345",
+        "-bad.example.com",
+        "bad-.example.com",
+        "bad..example.com",
+        ".example.com",
+        "example.com.",
+        "bad host.com",
+        "[not-ipv6]",
+        "fe80::1%eth0",
+    ],
+)
+def test_allowed_hosts_rejects_malformed_entries(bad_hosts: str) -> None:
+    with pytest.raises(ValidationError, match="valid hostnames or IP addresses"):
+        make_settings(**PROD_BASE, allowed_hosts=bad_hosts)
+
+
+# --------------------------------------------------------------- TRUSTED_PROXY_IPS
+def test_trusted_proxy_ips_defaults_to_empty_and_normalizes_cidrs() -> None:
+    assert make_settings().trusted_proxy_networks == ()
+    settings = make_settings(trusted_proxy_ips=" 10.0.0.1 , 192.168.1.5/24 , ::1 ")
+    assert [str(n) for n in settings.trusted_proxy_networks] == [
+        "10.0.0.1/32",
+        "192.168.1.0/24",
+        "::1/128",
+    ]
+
+
+@pytest.mark.parametrize("bad_proxies", ["*", "0.0.0.0/0", "::/0", "proxy.example.com", "999.0.0.1", "fe80::1%eth0"])
+def test_trusted_proxy_ips_rejects_unsafe_or_invalid_values(bad_proxies: str) -> None:
+    with pytest.raises(ValidationError):
+        make_settings(trusted_proxy_ips=bad_proxies)

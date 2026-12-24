@@ -11,11 +11,12 @@ from sqlalchemy import func, select, update
 from app.core.config import get_settings
 from app.core.security import decode_access_token
 from app.database.session import SessionLocal
+from app.main import app
 from app.models.oauth_account import OAuthAccount, OAuthFlow
 from app.models.outbox import NotificationOutbox
 from app.models.refresh_session import RefreshSession
 from app.models.user import User, UserRole
-from app.services import google_oidc
+from app.services import google_auth_service, google_oidc
 from app.services.google_oidc import (
     GOOGLE_AUTH_URL,
     GoogleIdentity,
@@ -834,3 +835,455 @@ def test_jwks_rotation_throttling_expiry_and_fetch_error(
     finally:
         google_oidc._build_live_client.cache_clear()
         get_settings.cache_clear()
+
+
+# ------------------------------------------- browser-binding Login CSRF (M-1)
+def _set_cookie_header(resp) -> str:
+    return resp.headers.get("set-cookie", "")
+
+
+def _is_cookie_cleared(resp, cookie_name: str) -> bool:
+    header = _set_cookie_header(resp).lower()
+    return (
+        f"{cookie_name.lower()}=" in header
+        and "max-age=0" in header
+        and f"path={google_auth_service.OAUTH_BINDING_COOKIE_PATH.lower()}" in header
+    )
+
+
+def test_oauth_start_sets_hardened_binding_cookie_and_hashes_it_in_db(
+    client: TestClient, fake_google: FakeGoogleOIDCClient
+) -> None:
+    resp = client.get(f"{GOOGLE_API}/start", params={"intent": "login"}, follow_redirects=False)
+    assert resp.status_code == 302
+    set_cookie = _set_cookie_header(resp)
+    lower = set_cookie.lower()
+
+    # Raw binding value and cookie name must never leak secrets.
+    location = resp.headers["location"]
+    state = parse_qs(urlparse(location).query)["state"][0]
+    cookie_name = google_auth_service.oauth_binding_cookie_name(state)
+    token_hash = hash_opaque_token(state)
+
+    assert cookie_name.startswith(google_auth_service.OAUTH_BINDING_COOKIE_PREFIX)
+    assert state not in cookie_name
+    assert token_hash[:12] not in cookie_name
+    assert f"{cookie_name}=" in set_cookie
+    assert "httponly" in lower
+    assert "samesite=lax" in lower
+    assert f"path={google_auth_service.OAUTH_BINDING_COOKIE_PATH.lower()}" in lower
+    assert f"max-age={google_auth_service.OAUTH_BINDING_COOKIE_MAX_AGE}" in lower
+    # Local HTTP test redirect URI does not set Secure.
+    assert "; secure" not in lower
+
+    raw_binding = resp.cookies.get(cookie_name)
+    assert raw_binding is not None
+    assert len(raw_binding) >= 43
+    assert raw_binding not in location
+    assert raw_binding not in cookie_name
+    assert raw_binding != state
+
+    with SessionLocal() as db:
+        flow = db.scalar(
+            select(OAuthFlow).where(OAuthFlow.token_hash == token_hash)
+        )
+        assert flow is not None
+        assert flow.browser_binding_hash is not None
+        assert flow.browser_binding_hash != raw_binding
+        assert flow.browser_binding_hash == hash_opaque_token(raw_binding)
+        assert flow.browser_binding_hash not in repr(flow)
+        assert raw_binding not in repr(flow)
+
+
+def test_binding_cookie_uses_secure_in_production_and_https(
+    client: TestClient, fake_google: FakeGoogleOIDCClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # HTTPS redirect URI in non-production still enables Secure.
+    monkeypatch.setenv("GOOGLE_REDIRECT_URI", "https://api.example.com/api/v1/auth/google/callback")
+    get_settings.cache_clear()
+    try:
+        https_resp = client.get(f"{GOOGLE_API}/start", params={"intent": "login"}, follow_redirects=False)
+        assert https_resp.status_code == 302
+        assert "; secure" in _set_cookie_header(https_resp).lower()
+        assert google_auth_service.oauth_binding_cookie_secure() is True
+    finally:
+        get_settings.cache_clear()
+
+    # Production environment always enables Secure.
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("DEBUG", "false")
+    monkeypatch.setenv("ALLOWED_HOSTS", "api.example.com")
+    monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
+    monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_live_unittests")
+    monkeypatch.setenv("GOOGLE_REDIRECT_URI", "https://api.example.com/api/v1/auth/google/callback")
+    monkeypatch.setenv("GOOGLE_FRONTEND_CALLBACK_URL", "https://app.example.com/login")
+    get_settings.cache_clear()
+    try:
+        assert google_auth_service.oauth_binding_cookie_secure() is True
+        prod_resp = client.get(f"{GOOGLE_API}/start", params={"intent": "login"}, follow_redirects=False)
+        assert prod_resp.status_code == 302
+        prod_cookie = _set_cookie_header(prod_resp).lower()
+        assert "; secure" in prod_cookie
+        assert "httponly" in prod_cookie
+        assert "samesite=lax" in prod_cookie
+    finally:
+        get_settings.cache_clear()
+
+
+def test_valid_binding_cookie_succeeds_and_is_cleared(
+    client: TestClient, fake_google: FakeGoogleOIDCClient
+) -> None:
+    state, _ = _start_and_get_state(client, intent="register")
+    cookie_name = google_auth_service.oauth_binding_cookie_name(state)
+    cb = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "ok", "state": state},
+        follow_redirects=False,
+    )
+    params = _callback_params(cb)
+    assert "code" in params
+    assert _is_cookie_cleared(cb, cookie_name)
+
+
+def test_callback_rejects_missing_binding_cookie_without_consuming_flow(
+    clean_db, fake_google: FakeGoogleOIDCClient
+) -> None:
+    with TestClient(app) as initiator, TestClient(app) as other_browser:
+        state, _ = _start_and_get_state(initiator, intent="register")
+        cookie_name = google_auth_service.oauth_binding_cookie_name(state)
+
+        missing = other_browser.get(
+            f"{GOOGLE_API}/callback",
+            params={"code": "ok", "state": state},
+            follow_redirects=False,
+        )
+        assert _callback_params(missing)["error"] == ["invalid_state"]
+        assert "set-cookie" not in {k.lower() for k in missing.headers}
+
+        # Flow must remain unconsumed so the initiating browser can still finish.
+        with SessionLocal() as db:
+            flow = db.scalar(
+                select(OAuthFlow).where(OAuthFlow.token_hash == hash_opaque_token(state))
+            )
+            assert flow is not None
+            assert flow.consumed_at is None
+
+        valid = initiator.get(
+            f"{GOOGLE_API}/callback",
+            params={"code": "ok", "state": state},
+            follow_redirects=False,
+        )
+        assert "code" in _callback_params(valid)
+        assert _is_cookie_cleared(valid, cookie_name)
+
+
+def test_callback_rejects_incorrect_binding_cookie_and_cross_browser_csrf(
+    clean_db, fake_google: FakeGoogleOIDCClient
+) -> None:
+    with TestClient(app) as attacker, TestClient(app) as victim:
+        attacker_state, _ = _start_and_get_state(attacker, intent="register")
+        victim_state, _ = _start_and_get_state(victim, intent="login")
+        victim_cookie = google_auth_service.oauth_binding_cookie_name(victim_state)
+
+        # Victim receives attacker's state while holding victim's own binding cookie.
+        csrf_attempt = victim.get(
+            f"{GOOGLE_API}/callback",
+            params={"code": "attacker-code", "state": attacker_state},
+            follow_redirects=False,
+        )
+        assert _callback_params(csrf_attempt)["error"] == ["invalid_state"]
+        # Must not wipe victim's legitimate binding cookie or consume attacker's flow.
+        assert "set-cookie" not in {k.lower() for k in csrf_attempt.headers}
+
+        with SessionLocal() as db:
+            attacker_flow = db.scalar(
+                select(OAuthFlow).where(OAuthFlow.token_hash == hash_opaque_token(attacker_state))
+            )
+            assert attacker_flow is not None
+            assert attacker_flow.consumed_at is None
+
+        # Wrong arbitrary cookie under the matching cookie name is also rejected.
+        wrong_cookie = TestClient(app)
+        wrong_cookie.cookies.set(
+            victim_cookie,
+            "not-the-right-binding-token",
+            path=google_auth_service.OAUTH_BINDING_COOKIE_PATH,
+        )
+        bad = wrong_cookie.get(
+            f"{GOOGLE_API}/callback",
+            params={"code": "ok", "state": victim_state},
+            follow_redirects=False,
+        )
+        assert _callback_params(bad)["error"] == ["invalid_state"]
+        assert "set-cookie" not in {k.lower() for k in bad.headers}
+
+        # Victim's own cookie still completes victim's legitimate flow.
+        fake_google.identity = GoogleIdentity("sub-victim", "victim@example.com", "Victim")
+        victim_cb = victim.get(
+            f"{GOOGLE_API}/callback",
+            params={"code": "victim-code", "state": victim_state},
+            follow_redirects=False,
+        )
+        # Victim was not registered, so login returns account_not_registered (not invalid_state) and clears cookie.
+        assert _callback_params(victim_cb)["error"] == ["account_not_registered"]
+        assert _is_cookie_cleared(victim_cb, victim_cookie)
+
+
+def test_callback_rejects_expired_and_replayed_flow_with_matching_cookie_and_clears_it(
+    client: TestClient, fake_google: FakeGoogleOIDCClient
+) -> None:
+    # Expired flow with the initiating browser's valid binding cookie.
+    expired_state, _ = _start_and_get_state(client, intent="login")
+    expired_cookie = google_auth_service.oauth_binding_cookie_name(expired_state)
+    with SessionLocal() as db:
+        db.execute(
+            update(OAuthFlow)
+            .where(OAuthFlow.token_hash == hash_opaque_token(expired_state))
+            .values(expires_at=datetime.now(UTC) - timedelta(seconds=1))
+        )
+        db.commit()
+    expired_cb = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "ok", "state": expired_state},
+        follow_redirects=False,
+    )
+    assert _callback_params(expired_cb)["error"] == ["invalid_state"]
+    assert _is_cookie_cleared(expired_cb, expired_cookie)
+
+    # Replayed consumed flow even when resending the original matching cookie.
+    resp = client.get(f"{GOOGLE_API}/start", params={"intent": "register"}, follow_redirects=False)
+    state = parse_qs(urlparse(resp.headers["location"]).query)["state"][0]
+    cookie_name = google_auth_service.oauth_binding_cookie_name(state)
+    original_binding = resp.cookies.get(cookie_name)
+    assert original_binding is not None
+
+    first = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "ok", "state": state},
+        follow_redirects=False,
+    )
+    assert "code" in _callback_params(first)
+    assert _is_cookie_cleared(first, cookie_name)
+
+    client.cookies.set(
+        cookie_name,
+        original_binding,
+        path=google_auth_service.OAUTH_BINDING_COOKIE_PATH,
+    )
+    replay = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "ok", "state": state},
+        follow_redirects=False,
+    )
+    assert _callback_params(replay)["error"] == ["invalid_state"]
+    assert _is_cookie_cleared(replay, cookie_name)
+
+
+def test_callback_clears_binding_cookie_on_post_consumption_failures(
+    client: TestClient, fake_google: FakeGoogleOIDCClient
+) -> None:
+    # User cancelled at Google.
+    state1, _ = _start_and_get_state(client, intent="login")
+    cookie1 = google_auth_service.oauth_binding_cookie_name(state1)
+    cancelled = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"state": state1, "error": "access_denied"},
+        follow_redirects=False,
+    )
+    assert _callback_params(cancelled)["error"] == ["oauth_cancelled"]
+    assert _is_cookie_cleared(cancelled, cookie1)
+
+    # Code exchange failure.
+    fake_google.exchange_error = GoogleOIDCError("invalid_code")
+    state2, _ = _start_and_get_state(client, intent="login")
+    cookie2 = google_auth_service.oauth_binding_cookie_name(state2)
+    bad_code = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "bad", "state": state2},
+        follow_redirects=False,
+    )
+    assert _callback_params(bad_code)["error"] == ["invalid_code"]
+    assert _is_cookie_cleared(bad_code, cookie2)
+
+
+def test_callback_fails_closed_when_flow_has_no_browser_binding_hash(
+    client: TestClient, fake_google: FakeGoogleOIDCClient
+) -> None:
+    state, _ = _start_and_get_state(client, intent="register")
+    with SessionLocal() as db:
+        db.execute(
+            update(OAuthFlow)
+            .where(OAuthFlow.token_hash == hash_opaque_token(state))
+            .values(browser_binding_hash=None)
+        )
+        db.commit()
+
+    cb = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "ok", "state": state},
+        follow_redirects=False,
+    )
+    assert _callback_params(cb)["error"] == ["invalid_state"]
+    assert "set-cookie" not in {k.lower() for k in cb.headers}
+
+    with SessionLocal() as db:
+        flow = db.scalar(
+            select(OAuthFlow).where(OAuthFlow.token_hash == hash_opaque_token(state))
+        )
+        assert flow is not None
+        assert flow.consumed_at is None
+
+
+def test_link_start_binds_browser_and_rejects_missing_or_wrong_cookie(
+    clean_db, fake_google: FakeGoogleOIDCClient, make_account
+) -> None:
+    owner = make_account("linkowner@example.com", UserRole.CUSTOMER)
+    fake_google.identity = GoogleIdentity("sub-link-csrf", "linkowner@example.com", "Owner")
+
+    with TestClient(app) as initiator, TestClient(app) as victim:
+        start = initiator.post(f"{GOOGLE_API}/link/start", headers=owner.headers)
+        assert start.status_code == 200
+        state = parse_qs(urlparse(start.json()["authorization_url"]).query)["state"][0]
+        cookie_name = google_auth_service.oauth_binding_cookie_name(state)
+        assert f"{cookie_name}=" in _set_cookie_header(start)
+
+        csrf_cb = victim.get(
+            f"{GOOGLE_API}/callback",
+            params={"code": "ok", "state": state},
+            follow_redirects=False,
+        )
+        assert _callback_params(csrf_cb)["error"] == ["invalid_state"]
+        with SessionLocal() as db:
+            assert db.scalar(select(func.count()).select_from(OAuthAccount)) == 0
+
+        ok_cb = initiator.get(
+            f"{GOOGLE_API}/callback",
+            params={"code": "ok", "state": state},
+            follow_redirects=False,
+        )
+        assert _callback_params(ok_cb)["linked"] == ["google"]
+        assert _is_cookie_cleared(ok_cb, cookie_name)
+        with SessionLocal() as db:
+            assert db.scalar(select(func.count()).select_from(OAuthAccount)) == 1
+
+
+@pytest.mark.parametrize("complete_first", ["first", "second"])
+def test_simultaneous_oauth_flows_complete_independently_in_either_order(
+    client: TestClient, fake_google: FakeGoogleOIDCClient, complete_first: str
+) -> None:
+    # Two tabs in the same browser start OAuth flows concurrently.
+    r1 = client.get(f"{GOOGLE_API}/start", params={"intent": "register"}, follow_redirects=False)
+    r2 = client.get(f"{GOOGLE_API}/start", params={"intent": "register"}, follow_redirects=False)
+    assert r1.status_code == 302 and r2.status_code == 302
+
+    state1 = parse_qs(urlparse(r1.headers["location"]).query)["state"][0]
+    state2 = parse_qs(urlparse(r2.headers["location"]).query)["state"][0]
+    cookie1 = google_auth_service.oauth_binding_cookie_name(state1)
+    cookie2 = google_auth_service.oauth_binding_cookie_name(state2)
+    assert cookie1 != cookie2
+    assert cookie1 in client.cookies and cookie2 in client.cookies
+
+    flows = [
+        (state1, cookie1, GoogleIdentity("sub-tab-1", "tab1@example.com", "Tab One")),
+        (state2, cookie2, GoogleIdentity("sub-tab-2", "tab2@example.com", "Tab Two")),
+    ]
+    if complete_first == "second":
+        flows.reverse()
+
+    (first_state, first_cookie, first_id), (second_state, second_cookie, second_id) = flows
+
+    fake_google.identity = first_id
+    cb1 = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "code-1", "state": first_state},
+        follow_redirects=False,
+    )
+    assert "code" in _callback_params(cb1)
+    # Only the completed flow's cookie is cleared; the other tab's cookie remains intact.
+    assert _is_cookie_cleared(cb1, first_cookie)
+    assert second_cookie not in _set_cookie_header(cb1)
+    assert second_cookie in client.cookies
+
+    fake_google.identity = second_id
+    cb2 = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "code-2", "state": second_state},
+        follow_redirects=False,
+    )
+    assert "code" in _callback_params(cb2)
+    assert _is_cookie_cleared(cb2, second_cookie)
+    assert first_cookie not in _set_cookie_header(cb2)
+
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(User)) == 2
+        assert db.scalar(select(func.count()).select_from(OAuthAccount)) == 2
+
+
+def test_failed_tab_flow_does_not_clear_other_active_tab_cookie(
+    client: TestClient, fake_google: FakeGoogleOIDCClient
+) -> None:
+    state1, _ = _start_and_get_state(client, intent="register")
+    state2, _ = _start_and_get_state(client, intent="login")
+    cookie1 = google_auth_service.oauth_binding_cookie_name(state1)
+    cookie2 = google_auth_service.oauth_binding_cookie_name(state2)
+    assert cookie1 != cookie2
+
+    # Tab 2 is cancelled at Google; only cookie2 should be cleared.
+    cancelled = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"state": state2, "error": "access_denied"},
+        follow_redirects=False,
+    )
+    assert _callback_params(cancelled)["error"] == ["oauth_cancelled"]
+    assert _is_cookie_cleared(cancelled, cookie2)
+    assert cookie1 not in _set_cookie_header(cancelled)
+    assert cookie1 in client.cookies
+
+    # Tab 1 still completes cleanly.
+    cb1 = client.get(
+        f"{GOOGLE_API}/callback",
+        params={"code": "ok", "state": state1},
+        follow_redirects=False,
+    )
+    assert "code" in _callback_params(cb1)
+    assert _is_cookie_cleared(cb1, cookie1)
+
+
+def test_swapped_binding_cookie_values_are_rejected_without_consuming_flows(
+    clean_db, fake_google: FakeGoogleOIDCClient
+) -> None:
+    with TestClient(app) as browser, TestClient(app) as swapped:
+        r1 = browser.get(f"{GOOGLE_API}/start", params={"intent": "register"}, follow_redirects=False)
+        r2 = browser.get(f"{GOOGLE_API}/start", params={"intent": "register"}, follow_redirects=False)
+        state1 = parse_qs(urlparse(r1.headers["location"]).query)["state"][0]
+        state2 = parse_qs(urlparse(r2.headers["location"]).query)["state"][0]
+        cookie1 = google_auth_service.oauth_binding_cookie_name(state1)
+        cookie2 = google_auth_service.oauth_binding_cookie_name(state2)
+        val1 = r1.cookies.get(cookie1)
+        val2 = r2.cookies.get(cookie2)
+        assert val1 is not None and val2 is not None and val1 != val2
+
+        swapped.cookies.set(cookie1, val2, path=google_auth_service.OAUTH_BINDING_COOKIE_PATH)
+        swapped.cookies.set(cookie2, val1, path=google_auth_service.OAUTH_BINDING_COOKIE_PATH)
+
+        bad1 = swapped.get(f"{GOOGLE_API}/callback", params={"code": "ok", "state": state1}, follow_redirects=False)
+        bad2 = swapped.get(f"{GOOGLE_API}/callback", params={"code": "ok", "state": state2}, follow_redirects=False)
+        assert _callback_params(bad1)["error"] == ["invalid_state"]
+        assert _callback_params(bad2)["error"] == ["invalid_state"]
+        assert "set-cookie" not in {k.lower() for k in bad1.headers}
+        assert "set-cookie" not in {k.lower() for k in bad2.headers}
+
+        # Neither flow was consumed; original browser can still complete both.
+        with SessionLocal() as db:
+            flows = list(db.scalars(select(OAuthFlow)))
+            assert len(flows) == 2
+            assert all(flow.consumed_at is None for flow in flows)
+
+        fake_google.identity = GoogleIdentity("sub-swap-1", "swap1@example.com", "Swap One")
+        assert "code" in _callback_params(
+            browser.get(f"{GOOGLE_API}/callback", params={"code": "ok", "state": state1}, follow_redirects=False)
+        )
+        fake_google.identity = GoogleIdentity("sub-swap-2", "swap2@example.com", "Swap Two")
+        assert "code" in _callback_params(
+            browser.get(f"{GOOGLE_API}/callback", params={"code": "ok", "state": state2}, follow_redirects=False)
+        )
