@@ -24,6 +24,7 @@ import {
 } from '@/api/bookings';
 import { getEvent } from '@/api/events';
 import { createPaymentOrder, verifyPayment } from '@/api/payments';
+import { loadRazorpayScript } from '@/lib/razorpay';
 import { useAuth } from '@/features/auth/AuthContext';
 import { PdfPreviewModal } from '@/components/shared/PdfPreviewModal';
 import { BentoGrid, BentoTile } from '@/components/ui/BentoGrid';
@@ -181,15 +182,18 @@ export function BookingDetailPage() {
 
   const handlePayWithRazorpay = async () => {
     if (!booking) return;
-    if (!window.Razorpay) {
-      toast.error('Razorpay Checkout script failed to load. Please refresh the page.');
-      return;
-    }
 
     setPaymentBusy(true);
     setPaymentNotice(null);
 
     try {
+      await loadRazorpayScript();
+      if (!window.Razorpay) {
+        throw new Error(
+          'Unable to load Razorpay Checkout. Check your internet connection or ad blocker and try again.',
+        );
+      }
+
       const { order } = await createPaymentOrder(booking.id);
 
       const rzp = new window.Razorpay({
