@@ -89,6 +89,7 @@ class Settings(BaseSettings):
 
     # Redis (optional helper: PostgreSQL stays the source of truth)
     redis_enabled: bool = False
+    redis_ssl: bool = False
     redis_host: str = "localhost"
     redis_port: int = Field(default=6379, ge=1, le=65535)
     redis_db: int = Field(default=0, ge=0, le=15)
@@ -100,7 +101,7 @@ class Settings(BaseSettings):
     # Hours before an event starts at which ticket holders are reminded, e.g. "168,24".
     reminder_offsets_hours: str = "24"
 
-    # Razorpay (all optional outside production; the payment endpoints answer 503 until configured)
+    # Razorpay (optional; the payment endpoints answer 503 until configured)
     razorpay_key_id: str | None = None
     razorpay_key_secret: SecretStr | None = None
     razorpay_webhook_secret: SecretStr | None = None
@@ -206,7 +207,13 @@ class Settings(BaseSettings):
     def celery_broker_url(self) -> str:
         password = self.redis_password.get_secret_value() if self.redis_password else ""
         auth = f":{quote(password, safe='')}@" if password else ""
-        return f"redis://{auth}{self.redis_host}:{self.redis_port}/{self.celery_redis_db}"
+        scheme = "rediss" if self.redis_ssl else "redis"
+        url = f"{scheme}://{auth}{self.redis_host}:{self.redis_port}/{self.celery_redis_db}"
+
+        if self.redis_ssl:
+            url += "?ssl_cert_reqs=required"
+
+        return url
 
     @field_validator(
         "razorpay_key_id", "razorpay_key_secret", "razorpay_webhook_secret", mode="before"
@@ -220,8 +227,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_razorpay_settings(self) -> "Settings":
-        key_id, key_secret = self.razorpay_key_id, self.razorpay_key_secret
-        if (key_id is None) != (key_secret is None):
+        key_id = self.razorpay_key_id
+        key_secret = self.razorpay_key_secret
+        webhook_secret = self.razorpay_webhook_secret
+        if self.environment == "production":
+            values = (key_id, key_secret, webhook_secret)
+            if any(v is not None for v in values) and not all(v is not None for v in values):
+                raise ValueError(
+                    "RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, and RAZORPAY_WEBHOOK_SECRET "
+                    "must all be set together in production, or all left unset"
+                )
+        elif (key_id is None) != (key_secret is None):
             raise ValueError("RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must be set together")
         if key_id is not None:
             expected = "rzp_live_" if self.environment == "production" else "rzp_test_"
@@ -229,10 +245,6 @@ class Settings(BaseSettings):
                 raise ValueError(
                     f"RAZORPAY_KEY_ID must start with '{expected}' when ENVIRONMENT={self.environment}"
                 )
-        if self.environment == "production" and (
-            key_id is None or self.razorpay_webhook_secret is None
-        ):
-            raise ValueError("Razorpay keys and the webhook secret are required in production")
         return self
 
     @property

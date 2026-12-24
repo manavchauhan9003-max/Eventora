@@ -7,7 +7,7 @@ REQUIRED_ENV_VARS = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "SECRE
 OPTIONAL_ENV_VARS = (
     "ACCESS_TOKEN_EXPIRE_MINUTES", "JWT_ISSUER", "JWT_ALGORITHM", "ENVIRONMENT",
     "BOOKING_HOLD_MINUTES", "BOOKING_MAX_ITEMS", "BOOKING_MAX_QUANTITY_PER_ITEM",
-    "REDIS_ENABLED", "REDIS_HOST", "REDIS_PORT", "REDIS_DB", "REDIS_PASSWORD",
+    "REDIS_ENABLED", "REDIS_HOST", "REDIS_PORT", "REDIS_DB", "REDIS_PASSWORD","REDIS_SSL",
     "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET",
     "RAZORPAY_TIMEOUT_SECONDS", "PAYMENT_WINDOW_MINUTES","CORS_ORIGINS", "ALLOWED_HOSTS",
     "TRUSTED_PROXY_IPS",
@@ -109,6 +109,27 @@ def test_booking_and_redis_defaults() -> None:
     assert settings.redis_enabled is False
     assert settings.redis_db == 0
     assert settings.redis_password is None
+    assert settings.redis_ssl is False
+
+def test_celery_broker_url_uses_redis_without_ssl_by_default() -> None:
+    settings = make_settings()
+
+    assert settings.celery_broker_url == "redis://localhost:6379/14"
+
+
+def test_celery_broker_url_uses_rediss_with_verified_tls() -> None:
+    settings = make_settings(
+        redis_ssl=True,
+        redis_host="example.upstash.io",
+        redis_port=6379,
+        redis_password="p@ss/word",
+        celery_redis_db=1,
+    )
+
+    assert settings.celery_broker_url == (
+        "rediss://:p%40ss%2Fword@example.upstash.io:6379/1"
+        "?ssl_cert_reqs=required"
+    )
 
 
 @pytest.mark.parametrize(
@@ -174,8 +195,8 @@ def test_key_id_and_secret_must_come_together(overrides) -> None:
         ("development", "not-a-razorpay-key", None, False),
         ("production", "rzp_live_abc", "whsec-value", True),
         ("production", "rzp_test_abc", "whsec-value", False),  # a test key must never run in production
-        ("production", "rzp_live_abc", None, False),     # webhook secret required
-        ("production", None, None, False),               # keys required
+        ("production", "rzp_live_abc", None, False),     # partial config rejected in production
+        ("production", None, None, True),                # all unset disables Razorpay in production
     ],
 )
 def test_razorpay_keys_must_match_the_environment(environment, key_id, webhook_secret, valid) -> None:
@@ -186,10 +207,61 @@ def test_razorpay_keys_must_match_the_environment(environment, key_id, webhook_s
         overrides.update(razorpay_key_id=key_id, razorpay_key_secret="s3cret")
 
     if valid:
-        make_settings(**overrides)
+        settings = make_settings(**overrides)
+        assert settings.razorpay_enabled is (key_id is not None)
     else:
         with pytest.raises(ValidationError):
             make_settings(**overrides)
+
+
+def test_production_allows_all_razorpay_settings_unset() -> None:
+    settings = make_settings(environment="production", allowed_hosts="api.example.com")
+    assert settings.razorpay_enabled is False
+    assert settings.razorpay_key_id is None
+    assert settings.razorpay_key_secret is None
+    assert settings.razorpay_webhook_secret is None
+
+    blank = make_settings(
+        environment="production",
+        allowed_hosts="api.example.com",
+        razorpay_key_id="  ",
+        razorpay_key_secret="",
+        razorpay_webhook_secret=" ",
+    )
+    assert blank.razorpay_enabled is False
+    assert blank.razorpay_key_id is None
+    assert blank.razorpay_key_secret is None
+    assert blank.razorpay_webhook_secret is None
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"razorpay_key_id": "rzp_live_abc"},
+        {"razorpay_key_secret": "key-secret-marker"},
+        {"razorpay_webhook_secret": "webhook-secret-marker"},
+        {"razorpay_key_id": "rzp_live_abc", "razorpay_key_secret": "key-secret-marker"},
+        {"razorpay_key_id": "rzp_live_abc", "razorpay_webhook_secret": "webhook-secret-marker"},
+        {"razorpay_key_secret": "key-secret-marker", "razorpay_webhook_secret": "webhook-secret-marker"},
+    ],
+)
+def test_production_rejects_partial_razorpay_settings(overrides) -> None:
+    with pytest.raises(ValidationError, match="must all be set together in production") as exc_info:
+        make_settings(environment="production", allowed_hosts="api.example.com", **overrides)
+    error_text = str(exc_info.value)
+    assert "key-secret-marker" not in error_text
+    assert "webhook-secret-marker" not in error_text
+
+
+def test_production_accepts_complete_live_razorpay_settings() -> None:
+    settings = make_settings(
+        environment="production",
+        allowed_hosts="api.example.com",
+        razorpay_key_id="rzp_live_abc",
+        razorpay_key_secret="key-secret-marker",
+        razorpay_webhook_secret="webhook-secret-marker",
+    )
+    assert settings.razorpay_enabled is True
 
 
 def test_razorpay_secrets_are_masked_and_never_in_error_text() -> None:
