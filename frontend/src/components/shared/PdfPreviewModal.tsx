@@ -30,7 +30,7 @@ export function PdfPreviewModal({
   loadPdf: () => Promise<Blob>;
 }) {
   const [blob, setBlob] = useState<Blob | null>(null);
-  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [pdfData, setPdfData] = useState<Uint8Array | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [pageWidth, setPageWidth] = useState(560);
   const previewContainerRef = useRef<HTMLDivElement>(null);
@@ -57,20 +57,23 @@ export function PdfPreviewModal({
       return;
     }
     let active = true;
-    let url: string | null = null;
 
     setLoading(true);
     setError(null);
     setBlob(null);
-    setObjectUrl(null);
     setConfirmingDownload(false);
+    setPdfData(null);
+    setNumPages(0);
 
     loadPdf()
-      .then((pdfBlob) => {
+      .then(async (pdfBlob) => {
         if (!active) return;
-        url = URL.createObjectURL(pdfBlob);
+
+        const data = new Uint8Array(await pdfBlob.arrayBuffer());
+
+        if (!active) return;
         setBlob(pdfBlob);
-        setObjectUrl(url);
+        setPdfData(data);
       })
       .catch((err) => {
         if (!active) return;
@@ -82,7 +85,6 @@ export function PdfPreviewModal({
 
     return () => {
       active = false;
-      if (url) URL.revokeObjectURL(url);
     };
   }, [open, loadPdf]);
 
@@ -145,7 +147,7 @@ export function PdfPreviewModal({
       {blob && !loading && (
         <div className="w-full min-w-0 overflow-x-hidden rounded-xl border border-[#E6E2EE] bg-[#F3F1F7] p-2 sm:p-4">
           <Document
-            file={objectUrl}
+            file={pdfData}
             onLoadSuccess={({ numPages: pages }) => setNumPages(pages)}
             onLoadError={() => setError('Could not render the ticket PDF. Please try again.')}
             loading={
