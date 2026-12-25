@@ -1,864 +1,918 @@
-# Eventora – Event Booking & Management Platform
+# Eventora
 
-A multi-role event booking backend built with FastAPI, PostgreSQL and SQLAlchemy 2.0.
+Eventora is a full-stack event booking and management platform for customers, event organizers, and platform administrators. It provides event discovery, approval-gated event publishing, concurrency-safe ticket reservations, Razorpay payment and refund processing, HMAC-signed QR ticket issuance and gate check-in, role-scoped analytics, optional Google OpenID Connect authentication, and an email notification outbox powered by Celery and Redis.
 
-**Roles (planned):**
+**Version:** 1.0.0
 
-- **Customer** – browse events, book tickets, pay, receive QR tickets
-- **Organizer** – create and manage events, ticket categories, bookings and revenue
-- **Administrator** – manage users, approve events, monitor transactions
+## Table of Contents
 
-## Tech stack
+- [Project Overview](#project-overview)
+- [Key Features](#key-features)
+- [User Roles and Permissions](#user-roles-and-permissions)
+- [Technology Stack](#technology-stack)
+- [System Architecture](#system-architecture)
+- [Project Folder Structure](#project-folder-structure)
+- [Core Application Workflows](#core-application-workflows)
+- [Authentication and Security](#authentication-and-security)
+- [Database Design Overview](#database-design-overview)
+- [API Documentation](#api-documentation)
+- [Local Development Setup](#local-development-setup)
+- [Environment Variables Configuration](#environment-variables-configuration)
+- [Database Migrations](#database-migrations)
+- [Running the Backend](#running-the-backend)
+- [Running the Frontend](#running-the-frontend)
+- [Running Tests](#running-tests)
+- [Production Deployment Architecture](#production-deployment-architecture)
+- [Deployment Configuration](#deployment-configuration)
+- [Current Project Status — Version 1.0.0](#current-project-status--version-100)
+- [Future Improvements](#future-improvements)
+- [Author](#author)
 
-| Area | Technology |
-|---|---|
-| Language | Python 3.12+ |
-| Web framework | FastAPI + Uvicorn (ASGI) |
-| Database | PostgreSQL |
-| ORM | SQLAlchemy 2.0 (synchronous) with the `psycopg` (v3) driver |
-| Validation / config | Pydantic v2, pydantic-settings |
-| Migrations | Alembic |
-| Testing | Pytest, HTTPX (`TestClient`) |
+---
 
-Planned for later phases: JWT authentication, Redis, Celery, Razorpay (test mode), Docker, React frontend.
+## Project Overview
 
-## Project status
+Eventora separates event operations across three distinct user roles:
 
-**Phase 1 – Project setup & backend architecture: complete**
+- **Customers** discover published upcoming events, reserve tickets with inventory holds, complete free confirmations or Razorpay Checkout payments, cancel eligible bookings with automated refund queuing, and preview or download PDF tickets with embedded QR codes.
+- **Organizers** draft and manage events, upload or link banner images, submit events for administrator approval, manage ticket types and inventory counters, reschedule or cancel events, monitor bookings and revenue analytics, and check in attendees at the venue gate.
+- **Administrators** moderate event submissions (approve or reject with a required reason), manage categories and user role assignments, inspect platform-wide analytics, monitor ticket and refund queues, check in attendees for any event, and inspect live system health.
 
-- [x] Environment and project initialization
-- [x] FastAPI app with root and health endpoints
-- [x] Configuration with pydantic-settings
-- [x] PostgreSQL integration
-- [x] Declarative base, session dependency, connection pool
-- [x] Alembic migrations (baseline revision)
-- [x] Pytest suite
+PostgreSQL is the system of record for inventory, bookings, payments, refunds, tickets, scan logs, and outbound notifications. Redis is an optional helper used for shared sliding-window rate limiting, booking idempotency keys, Celery task brokering, and worker heartbeats.
 
-## Project structure
+---
+
+## Key Features
+
+### Public and Customer
+- Public event catalog with keyword search (`q`), category filtering, case-insensitive city filtering, timezone-aware date range filtering (`date_from`, `date_to`), sorting (`start_datetime`, `created_at`), and pagination.
+- Event detail view with active ticket types, pricing (in INR, stored as integer paise), sale windows, and live availability.
+- Concurrency-safe ticket reservations with configurable hold windows (`BOOKING_HOLD_MINUTES`), per-booking item/quantity limits, and optional `Idempotency-Key` header support (`Idempotent-Replay: true`).
+- Free booking confirmation endpoint (`POST /api/v1/bookings/{booking_id}/confirm-free`) for zero-total bookings.
+- Razorpay Checkout payment order creation (lazy-loaded SDK on the frontend) and server-side signature plus provider capture verification.
+- Customer booking cancellation before event start, releasing reserved inventory or queuing a full refund for captured payments.
+- Individual ticket QR PNG rendering, single-ticket A4 PDF download, and combined booking PDF download with inline browser preview.
+
+### Organizer
+- Draft-to-publish event lifecycle management: create, edit (draft/rejected only), delete (draft/rejected only), submit for approval, reschedule published events (notifying ticket holders), and cancel events (triggering booking cancellations and refund queuing).
+- Event banner management via external HTTPS URL or local image upload (JPEG, PNG, or WebP up to 5 MB; validated, EXIF-oriented, resized to max 1920 px, metadata stripped, and stored as WebP).
+- Ticket type creation and updates (`price_paise`, inventory totals, sale windows, active toggle), with price changes affecting future bookings only.
+- Read-only issued ticket listing, check-in statistics, and append-only scan logs for owned events.
+- Analytics dashboard covering overview metrics, revenue reports, booking reports, event performance, ticket sales, and check-in rates.
+
+### Check-In Staff (Organizers and Administrators)
+- Shared gate check-in scanner supporting live camera scanning (`html5-qrcode`) and manual QR token entry.
+- Optional event pinning to detect `event_mismatch` scans immediately.
+- Read-only validation mode (`POST /api/v1/tickets/validate`) and atomic single-use check-in mode (`POST /api/v1/tickets/check-in`).
+- Color-coded scan outcomes (`checked_in`, `valid`, `already_checked_in`, `cancelled`, `expired`, `event_mismatch`, `unauthorized`, `invalid`) with append-only audit logging.
+
+### Administrator
+- Pending event approval queue and full event moderation listing (`approve` / `reject` with mandatory rejection reason).
+- Category creation and renaming with case-insensitive uniqueness.
+- User directory with search, role filtering, and role updates (`customer`, `organizer`, `admin`).
+- Platform-wide analytics for overview, users, events, revenue, and bookings.
+- Refund queue monitoring (filterable by `status`, e.g., `failed`).
+- System-wide ticket totals and scan outcome statistics.
+- Live operational status panel reporting database reachability, Redis status, Celery worker heartbeat freshness, and email outbox counts (`pending`, `overdue`, `failed`, oldest pending age).
+
+### Background Jobs and Notifications (Optional Runtime)
+- Transactional email outbox (`notification_outbox`): rows are inserted inside the same PostgreSQL transaction as business events and dispatched asynchronously via SMTP (Jinja2 HTML and plain-text templates).
+- Supported email types: `welcome`, `booking_confirmed`, `payment_failed`, `booking_cancelled`, `refund_update`, `event_reminder`, `event_rescheduled`, `event_submitted`, `event_approved`, `event_rejected`, `event_cancelled`, `organizer_new_booking`, and `admin_alert`.
+- Celery Beat periodic tasks for worker heartbeat, email outbox dispatch, booking hold expiration, event reminders, pending refund processing, completing ended events, and purging expired OAuth flows, refresh sessions, and old outbox rows.
+
+---
+
+## User Roles and Permissions
+
+Role checks are enforced server-side against the user's current database role in `app/dependencies/auth.py` and router-level dependencies. The React frontend mirrors these guards in `frontend/src/app/router.tsx`.
+
+| Capability | Anonymous | Customer | Organizer | Administrator |
+|---|---|---|---|---|
+| Browse published upcoming events & categories | Yes | Yes | Yes | Yes |
+| Register / login (email+password or Google OIDC) | Yes | Yes | Yes | Yes |
+| View own profile & link Google account | No | Yes | Yes | Yes |
+| Create bookings, confirm free, pay, cancel own bookings | No | Yes | No | No |
+| View & download own tickets / QR codes / PDFs | No | Yes | No | No |
+| Create, edit, delete, submit, reschedule own events | No | No | Yes | Reschedule/cancel any |
+| Manage ticket types & view tickets/scans for own events | No | No | Yes | No |
+| View organizer analytics (own events) | No | No | Yes | No |
+| Validate / check in QR tickets | No | No | Own events | Any event |
+| Approve / reject events & view all events | No | No | No | Yes |
+| Create / rename categories | No | No | No | Yes |
+| List users & update user roles | No | No | No | Yes |
+| View platform analytics, refunds, ticket stats, system status | No | No | No | Yes |
+
+Self-registration (both password and Google OIDC) always assigns the `customer` role. Organizers and administrators are promoted by an existing admin or bootstrapped via `scripts/create_admin.py`.
+
+---
+
+## Technology Stack
+
+Versions reflect the project's `requirements.txt` and `frontend/package.json`.
+
+### Frontend
+| Technology | Version | Purpose |
+|---|---|---|
+| React | `^19.0.0` | UI library |
+| TypeScript | `~5.7.3` | Static typing |
+| Vite | `^6.2.0` | Dev server, proxy, and production build |
+| Tailwind CSS (`@tailwindcss/vite`) | `^4.0.9` | Utility-first styling |
+| React Router DOM | `^7.2.0` | Client-side routing and route guards |
+| TanStack React Query | `^5.66.0` | Server-state caching and mutations |
+| Axios | `^1.8.0` | HTTP client with single-flight token refresh |
+| React Hook Form + Zod | `^7.54.2` / `^3.24.2` | Form state and schema validation |
+| Recharts | `^2.15.1` | Organizer and admin analytics charts |
+| `html5-qrcode` | `^2.3.8` | Camera-based QR scanning for gate check-in |
+| Lucide React | `^0.475.0` | Icon library |
+| Sonner | `^2.0.1` | Toast notifications |
+
+### Backend
+| Technology | Version | Purpose |
+|---|---|---|
+| Python | 3.12+ | Runtime language |
+| FastAPI | `0.165.1` | REST API framework |
+| Uvicorn | `0.55.0` | ASGI server |
+| Pydantic / pydantic-settings | `2.14.4` / `2.16.4` | Request/response validation and settings |
+| SQLAlchemy | `2.1.9` | Synchronous ORM and query builder |
+| `psycopg` (`psycopg-binary`) | `3.3.9` | PostgreSQL v3 database driver |
+| Celery | `5.7.0` | Periodic/async task worker and Beat scheduler |
+| `redis` | `8.2.0` | Redis client (rate limits, idempotency, Celery broker) |
+| `razorpay` | `2.0.1` | Payment orders, payment lookup, and refunds |
+| `qrcode` | `8.3.1` | QR PNG image generation |
+| ReportLab | `5.1.3` | A4 PDF ticket generation |
+| Pillow | `13.0.0` | Banner image validation, resize, and WebP encoding |
+| Jinja2 | `3.1.6` | HTML and plain-text email templating |
+| HTTPX | `0.29.0` | Google OIDC HTTP client and API test client |
+| `python-multipart` | `0.0.34` | OAuth2 password form and file upload parsing |
+| `email-validator` | `2.4.0` | Email format validation |
+
+### Database
+- **PostgreSQL** with explicit `CHECK` constraints, partial unique indexes, composite indexes, and row-level locking (`SELECT ... FOR UPDATE` / `KEY SHARE`).
+- **Alembic** (`1.20.1`) for schema migrations.
+
+### Authentication and Cryptography
+- `PyJWT` (`2.15.1`): HS256 JWT access tokens and RS256 Google ID token verification via JWKS.
+- `pwdlib` (`0.4.2`) + `argon2-cffi` (`25.1.0`): Argon2id password hashing.
+- `cryptography` (`51.0.1`): RSA/cryptographic support for JWT verification.
+- Python standard library `hmac` / `hashlib` / `secrets`: HMAC-SHA256 QR tokens, SHA-256 token/state/refresh hashing, and constant-time comparisons.
+
+### Infrastructure and Deployment
+- **Frontend hosting:** Vercel (`frontend/vercel.json` SPA rewrite configuration)
+- **Backend hosting:** Render (FastAPI ASGI service)
+- **Managed PostgreSQL:** Supabase
+- **Managed Redis:** Upstash (with TLS support via `REDIS_SSL=true`)
+- **External services (optional):** Razorpay (payments and webhooks), Google OpenID Connect (authentication), SMTP server (transactional emails)
+
+### Testing
+- **Backend:** `pytest` (`9.2.0`), HTTPX `TestClient`, `zxing-cpp` (`3.2.2`) for decoding generated QR codes, `pypdf` (`7.4.2`) for verifying generated ticket PDFs.
+- **Frontend:** Node.js built-in test runner (`node:test` and `node:assert/strict`) for utility and CSP/redirect test suites under `frontend/tests/`.
+
+---
+
+## System Architecture
+
+Eventora follows a layered backend architecture (`routers` → `services` → `repositories` → `models`) paired with a single-page React frontend.
+
+```mermaid
+flowchart LR
+    User["Browser / Mobile Device"] --> Frontend["React SPA (Vercel)"]
+    Frontend -->|"HTTPS JSON / PDF / PNG (Bearer JWT)"| API["FastAPI Backend (Render)"]
+    Frontend -.->|"Checkout SDK (lazy-loaded)"| Razorpay["Razorpay API & Checkout"]
+    User -.->|"OAuth2 Redirect (Top-level)"| Google["Google OIDC"]
+    Google -.->|"Authorization Code Callback"| API
+
+    API -->|"SQLAlchemy + psycopg"| DB[("PostgreSQL (Supabase)")]
+    API -->|"TLS Optional (Rate limits, Idempotency, Heartbeat)"| Redis[("Redis (Upstash)")]
+    API -.->|"Orders, Fetch, Refunds"| Razorpay
+    Razorpay -.->|"Signed Webhooks"| API
+    API -->|"Local Disk (WebP)"| Banners["uploads/event_banners/"]
+
+    Beat["Celery Beat (Optional)"] -.->|"Schedule"| Redis
+    Worker["Celery Worker (Optional)"] -.->|"Consume Jobs"| Redis
+    Worker -.-> DB
+    Worker -.->|"SMTP (Optional)"| SMTP["SMTP Server"]
+    Worker -.-> Razorpay
+```
+
+Notes:
+- PostgreSQL remains the source of truth for booking inventory, payments, refunds, tickets, scan logs, and notifications even when Redis is disabled or temporarily unavailable.
+- When Redis is unreachable, rate limiting opens a 30-second circuit breaker and falls back to bounded in-memory sliding-window counters per process; booking idempotency gracefully degrades without failing bookings.
+- `frontend/` communicates with `/api/v1` via Vite's dev proxy in local development and via `VITE_API_BASE_URL` in production builds.
+
+---
+
+## Project Folder Structure
 
 ```text
 Eventora/
 ├── app/
-│   ├── __init__.py
-│   ├── main.py              # App creation and router wiring only
-│   ├── core/
-│   │   └── config.py        # Settings (pydantic-settings)
-│   ├── database/
-│   │   ├── base.py          # Declarative Base + constraint naming convention
-│   │   └── session.py       # Engine, connection pool, SessionLocal, get_db, DbSession
-│   ├── models/              # SQLAlchemy models (empty until Phase 2)
-│   ├── schemas/
-│   │   └── system.py        # Pydantic response models
-│   ├── routers/
-│   │   └── system.py        # Root, health and readiness endpoints
-│   ├── services/            # Business logic (later phases)
-│   ├── repositories/        # Database queries (later phases)
-│   └── utils/
-├── migrations/              # Alembic environment and versions
-├── tests/
-│   ├── conftest.py          # Shared fixtures (test client)
-│   ├── test_system.py       # Endpoint and database tests
-│   └── test_config.py       # Settings validation tests
-├── docs/
+│   ├── main.py                  # FastAPI app initialization, middleware, router mounting
+│   ├── core/                    # Config, security, CORS, headers, rate limiting, Redis, logging
+│   ├── database/                # Declarative Base, engine, connection pool, DbSession dependency
+│   ├── dependencies/            # Auth/RBAC, analytics filter, and rate-limit dependencies
+│   ├── models/                  # SQLAlchemy ORM models (15 tables)
+│   ├── repositories/            # Database query and locking layer
+│   ├── routers/                 # FastAPI route handlers (system + /api/v1/* modules)
+│   ├── schemas/                 # Pydantic request/response schemas
+│   ├── services/                # Business rules, status machines, payments, QR/PDF, OIDC, email
+│   ├── tasks/                   # Celery app, beat schedule, and periodic task definitions
+│   ├── templates/email/         # Jinja2 HTML and plain-text email layouts
+│   └── utils/                   # Banner storage, email normalization, HTTP headers, refs, slugs
+├── frontend/
+│   ├── index.html
+│   ├── package.json
+│   ├── tsconfig.json
+│   ├── vercel.json              # SPA catch-all rewrite for Vercel
+│   ├── vite.config.ts           # Proxy rules and build-time CSP meta plugin
+│   ├── public/                  # Favicon and Eventora brand SVG assets
+│   ├── src/
+│   │   ├── api/                 # Axios client and domain API modules
+│   │   ├── app/                 # Router configuration and ProtectedRoute
+│   │   ├── components/          # Layout shells, shared modals/cards, UI primitives
+│   │   ├── features/auth/       # AuthContext and session lifecycle
+│   │   ├── lib/                 # CSP builder, Razorpay loader, redirect validator, formatters
+│   │   ├── pages/               # Public, customer, organizer, check-in, and admin pages
+│   │   └── types/               # TypeScript API types
+│   └── tests/                   # Node test suites (CSP/Razorpay loader and redirect validation)
+├── migrations/
+│   ├── env.py                   # Alembic environment wired to Settings.database_url
+│   └── versions/                # 14 versioned schema migrations
+├── scripts/                     # Admin bootstrap, inventory checks, refund/expiry helpers, test tools
+├── tests/                       # 67 pytest modules covering API, concurrency, security, and tasks
+├── uploads/event_banners/       # Local storage for uploaded WebP event banners
 ├── alembic.ini
 ├── pytest.ini
 ├── requirements.txt
-├── .env.example
-├── .gitignore
-└── README.md
+└── .env.example
 ```
 
-### Layered architecture
+---
 
-```text
-HTTP request
-   → routers/        HTTP layer: parse request, return response
-   → services/       business rules
-   → repositories/   database access
-   → models/         SQLAlchemy table definitions
+## Core Application Workflows
 
-schemas/   Pydantic request/response models
-core/      configuration and shared settings
-database/  engine, session, base class
+### 1. Event Lifecycle
+
+Transitions are enforced by `app/services/event_status.py` (any unlisted transition is rejected):
+
+```mermaid
+stateDiagram-v2
+    [*] --> draft
+    draft --> pending_approval : Organizer submits
+    rejected --> pending_approval : Organizer edits & resubmits
+    pending_approval --> published : Admin approves
+    pending_approval --> rejected : Admin rejects (reason required)
+    draft --> cancelled : Owner or Admin
+    pending_approval --> cancelled : Owner or Admin
+    rejected --> cancelled : Owner or Admin
+    published --> cancelled : Owner or Admin (queues refunds)
+    published --> completed : System (Celery cleanup task)
 ```
 
-## Prerequisites
+- Only `draft` and `rejected` events can be edited or hard-deleted.
+- Only `published` events that have not started can be rescheduled; ticket holders are notified via the outbox.
+- Ticket types can only be added to `published` events that have not ended.
 
-- Windows with PowerShell (commands below are PowerShell)
+### 2. Booking, Payment, Ticket Issuance, and Refund Flow
+
+1. **Reserve:** Customer submits `POST /api/v1/bookings` (optionally with `Idempotency-Key`). The backend locks the event row (`KEY SHARE`) and requested `ticket_types` rows (`FOR UPDATE` in ascending ID order), validates sale windows and stock, increments `quantity_reserved`, writes `bookings` (`pending`) and `booking_items` with price snapshots, and sets `expires_at` (`BOOKING_HOLD_MINUTES`).
+2. **Confirm (Free):** If `total_paise == 0`, the customer calls `POST /api/v1/bookings/{booking_id}/confirm-free`.
+3. **Pay (Paid):** Customer calls `POST /api/v1/bookings/{booking_id}/payments` to create (or reuse) a Razorpay order. The frontend lazily loads `https://checkout.razorpay.com/v1/checkout.js` and opens Checkout. After payment, `POST /api/v1/payments/verify` verifies the HMAC signature and fetches Razorpay's authoritative payment record before settling. Authorized-but-uncaptured payments return `202 Accepted` and settle automatically via webhooks.
+4. **Webhook Settlement:** `POST /api/v1/webhooks/razorpay` verifies the raw-body `x-razorpay-signature`, deduplicates on `x-razorpay-event-id` via `payment_webhook_events`, and handles `payment.captured`, `order.paid`, `payment.failed`, `refund.processed`, and `refund.failed`.
+5. **Issue Tickets:** On confirmation, one `tickets` row is created per admitted seat (`booking_item_id`, `sequence_no` unique), storing only the SHA-256 hash of the QR token. Outbox emails are inserted in the same transaction.
+6. **Cancel / Expire / Refund:**
+   - Pending holds past `expires_at` are released by `cleanup.expire_holds` (or `scripts/expire_bookings.py`).
+   - Cancelling a confirmed booking before event start (or cancelling the event itself) marks tickets `cancelled`, decrements `quantity_sold`, and inserts a `refunds` row (`pending`) atomically. If a late payment arrives after expiry/cancellation, settlement records a refund instead of confirming.
+   - Refunds are processed by FastAPI background tasks, the periodic `cleanup.process_refunds` task, or `scripts/process_refunds.py`.
+
+### 3. QR Token Generation and Atomic Gate Check-In
+
+- **Token format:** `EVT1.` + base64url(HMAC-SHA256(`QR_SIGNING_KEY`, `"eventora-ticket-qr-v1:" + ticket_code`)) (48 characters total, 256-bit HMAC digest).
+- Only the 64-character SHA-256 hex digest is stored in `tickets.qr_token_hash`; raw QR tokens are never returned in JSON API responses and are embedded only in QR PNGs and PDFs.
+- `POST /api/v1/tickets/validate` performs a read-only check without locking or logging.
+- `POST /api/v1/tickets/check-in` validates token shape before querying, locks the ticket row (`SELECT ... FOR UPDATE`), checks staff authorization (before revealing ticket details), checks event pinning, eligibility, status, and expiration, updates status to `checked_in`, and writes an append-only `ticket_scan_logs` row in one transaction. A partial unique index (`result = 'checked_in'`) ensures at most one successful check-in per ticket even under concurrent scans.
+
+### 4. Google OpenID Connect Flow
+
+1. Frontend navigates top-level to `GET /api/v1/auth/google/start?intent=login` (or `register`), or an authenticated user calls `POST /api/v1/auth/google/link/start` to explicitly link a Google identity.
+2. Backend stores hashed `state`, `nonce`, PKCE `code_verifier` (`S256`), and a hashed per-flow browser-binding token in `oauth_flows` (10-minute TTL), sets an `HttpOnly`, `SameSite=Lax` binding cookie scoped to `/api/v1/auth/google/callback` (`Secure` in production or HTTPS redirect URI), and redirects to Google.
+3. On `GET /api/v1/auth/google/callback`, the backend validates `state` and the browser-binding cookie, exchanges the authorization code for an `id_token`, verifies RS256 signature against Google's cached JWKS (`iss`, `aud`, `exp`, `iat`, `sub`, `nonce`, `email_verified=true`), and discards Google's tokens.
+4. Existing accounts are **never silently linked by email**; matching emails without a link return `account_exists_link_required`.
+5. For login/register, the backend creates a 60-second, single-use opaque `exchange` code in `oauth_flows` and redirects to `GOOGLE_FRONTEND_CALLBACK_URL?code=...` so Eventora JWTs never appear in URL query strings. The frontend redeems it via `POST /api/v1/auth/google/exchange`.
+
+---
+
+## Authentication and Security
+
+- **Password Security:** Argon2id hashing (`pwdlib` + `argon2-cffi`). Passwords must be 8–128 characters with at least one letter and one digit, checked against a locally maintained normalized common-password denylist (`app/core/common_passwords.txt`) loaded fail-fast on API startup.
+- **Token Lifecycle:**
+  - Short-lived JWT access tokens (`HS256`, default 15 min) with `sub`, `role`, `type="access"`, `iss`, `iat`, `exp`. Stored **in memory only** on the frontend.
+  - Opaque 384-bit refresh tokens (default 7 days) stored as SHA-256 hashes in `refresh_sessions`, grouped by `family_id` for rotation and reuse detection. Stored in `sessionStorage` on the frontend and refreshed via a single-flight lock in `frontend/src/api/client.ts`.
+  - Logout revokes the refresh session and always returns `204`.
+- **Rate Limiting:** Redis-backed atomic Lua sliding-window counters across login (per IP and per IP+email-hash), registration, token refresh/logout, OAuth endpoints, booking creation, payment creation, ticket scans, and invalid webhook signatures. Falls back to bounded in-memory LRU counters if Redis is unavailable (30-second circuit breaker).
+- **Proxy & Host Hardening:**
+  - `TrustedHostMiddleware` enforces `ALLOWED_HOSTS` (required in production; wildcards forbidden).
+  - `TRUSTED_PROXY_IPS` supports explicit IPs/CIDRs only (never `/0` or `*`) and walks `X-Forwarded-For` right-to-left. Configure proxy trust in one layer only (either Uvicorn `--no-proxy-headers` + `TRUSTED_PROXY_IPS`, or Uvicorn `--forwarded-allow-ips` with `TRUSTED_PROXY_IPS` empty).
+- **CORS:** Explicit allowlist via `CORS_ORIGINS` (no `*`; HTTPS required in production). `allow_credentials=False` because authentication uses Bearer headers, not cookies.
+- **HTTP Security Headers:** `SecurityHeadersMiddleware` sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Strict-Transport-Security: max-age=31536000` (production), `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` on JSON API responses, and `Cache-Control: no-store` on authenticated `/api/*` responses. QR PNG and ticket PDF endpoints return `Cache-Control: private, no-store`.
+- **Frontend Security:** Production builds inject a strict `<meta http-equiv="Content-Security-Policy">` tag (`no unsafe-eval`, no `unsafe-inline` in `script-src`, no wildcards). Lazy-loads Razorpay's script only when paying. Validates all post-login redirect paths centrally (`frontend/src/lib/redirect.ts`).
+- **Observability & Safe Errors:** `RequestContextMiddleware` attaches `X-Request-ID`, logs normalized paths without query strings or record IDs, and returns generic 500 payloads with `request_id`. Custom `RequestValidationError` handler strips `input` and `ctx` so submitted secrets are never echoed. Pydantic settings set `hide_input_in_errors=True`.
+- **Interactive Docs Disabled in Production:** `/docs`, `/redoc`, and `/openapi.json` are set to `None` when `ENVIRONMENT=production`.
+
+---
+
+## Database Design Overview
+
+Eventora defines 15 PostgreSQL tables across `app/models/`:
+
+```mermaid
+erDiagram
+    users ||--o{ refresh_sessions : has
+    users ||--o{ oauth_accounts : links
+    users ||--o{ oauth_flows : initiates
+    users ||--o{ events : organizes
+    users ||--o{ bookings : places
+    users ||--o{ payments : pays
+    users ||--o{ tickets : owns
+    users ||--o{ notification_outbox : receives
+    users ||--o{ ticket_scan_logs : scans
+
+    categories ||--o{ events : classifies
+    events ||--o{ ticket_types : offers
+    events ||--o{ bookings : receives
+    events ||--o{ tickets : admits
+    events ||--o{ ticket_scan_logs : logs
+
+    bookings ||--|{ booking_items : contains
+    ticket_types ||--o{ booking_items : referenced_by
+    bookings ||--o{ payments : billed_via
+    payments ||--o{ refunds : refunded_via
+
+    booking_items ||--o{ tickets : issues
+    tickets ||--o{ ticket_scan_logs : audited_by
+```
+
+| Table | Purpose | Key Constraints / Indexes |
+|---|---|---|
+| `users` | Accounts and roles (`customer`, `organizer`, `admin`) | Unique `email`, lowercase check, nullable `hashed_password` (for OAuth-only users) |
+| `oauth_accounts` | Links Eventora users to Google OIDC `sub` | Unique `(provider, provider_subject)` and `(user_id, provider)`; never stores provider tokens |
+| `oauth_flows` | Short-lived OIDC state, PKCE, binding, exchange codes | Unique `token_hash` (SHA-256), indexed `expires_at`, purpose check (`login`, `register`, `link`, `exchange`) |
+| `refresh_sessions` | Rotating refresh token sessions | Unique `token_hash`, indexed `family_id` and `user_id` |
+| `categories` | Event categories | Unique `slug`, case-insensitive unique index `uq_categories_name_lower` |
+| `events` | Events with lifecycle status & IANA timezone | `end_datetime > start_datetime`, rejection reason check, `published_at` check, composite `(status, start_datetime)` and lower(`city`) indexes |
+| `ticket_types` | Ticket tiers and inventory counters (`price_paise`) | `quantity_reserved + quantity_sold <= quantity_total`, non-negative checks, case-insensitive unique `(event_id, lower(name))` |
+| `bookings` | Ticket reservations (`pending`, `confirmed`, `cancelled`, `expired`) | Unique `reference`, status timestamp checks, `(customer_id, created_at)` and `(status, expires_at)` indexes |
+| `booking_items` | Line items with price snapshots | Unique `(booking_id, ticket_type_id)`, `line_total_paise = unit_price_paise * quantity` |
+| `payments` | Razorpay payment attempts (`INR`, `amount_paise`) | Partial unique `uq_payments_booking_live` (at most one `initiated`/`created` per booking), unique provider order/payment IDs |
+| `refunds` | Full refund records (`pending`, `processed`, `failed`) | Partial unique `uq_refunds_payment_active` (`status <> 'failed'`), queue index `(status, created_at)` |
+| `payment_webhook_events` | Razorpay webhook deduplication and audit | Unique `provider_event_id`; stores minimal extract only, never raw payload |
+| `tickets` | Issued admissions (one per seat) | Unique `ticket_code`, unique `qr_token_hash` (64-char SHA-256), unique `(booking_item_id, sequence_no)` |
+| `ticket_scan_logs` | Append-only check-in audit log | Partial unique `uq_ticket_scan_logs_ticket_checked_in` (`result = 'checked_in'`) |
+| `notification_outbox` | Transactional email queue (`JSONB` display context) | Unique `dedupe_key`, partial index `ix_notification_outbox_due` (`status = 'pending'`) |
+
+---
+
+## API Documentation
+
+All business endpoints are mounted under `/api/v1`. System probe endpoints are mounted at the root.
+
+When `ENVIRONMENT` is **not** `production`, interactive OpenAPI documentation is served locally at:
+- Swagger UI: `http://localhost:8000/docs`
+- ReDoc: `http://localhost:8000/redoc`
+- OpenAPI JSON: `http://localhost:8000/openapi.json`
+
+All three are disabled (`None`) when `ENVIRONMENT=production`.
+
+### System (Root)
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `GET` | `/` | Public | API metadata and docs URL |
+| `GET` | `/health` | Public | Liveness probe |
+| `GET` | `/health/ready` | Public | Readiness probe (`SELECT 1` on PostgreSQL) |
+
+### Authentication (`/api/v1/auth`)
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `POST` | `/api/v1/auth/register` | Public | Register a `customer` account |
+| `POST` | `/api/v1/auth/login` | Public | OAuth2 form login (`username` = email, `password`) |
+| `POST` | `/api/v1/auth/refresh` | Public | Rotate refresh token and issue new token pair |
+| `POST` | `/api/v1/auth/logout` | Public | Revoke refresh session (always `204`) |
+| `GET` | `/api/v1/auth/me` | Authenticated | Get current user profile |
+| `GET` | `/api/v1/auth/google/start` | Public | Start Google OIDC login or register (`intent`) |
+| `GET` | `/api/v1/auth/google/callback` | Public | Google OIDC callback redirect handler |
+| `POST` | `/api/v1/auth/google/exchange` | Public | Redeem one-time code for Eventora tokens |
+| `POST` | `/api/v1/auth/google/link/start` | Authenticated | Start explicit Google account linking |
+
+### Categories & Events (`/api/v1/categories`, `/api/v1/events`)
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `GET` | `/api/v1/categories` | Public | List event categories |
+| `GET` | `/api/v1/events` | Public | List published upcoming events (search/filter/sort/paginate) |
+| `GET` | `/api/v1/events/banners/{filename}` | Public | Serve uploaded WebP event banner |
+| `GET` | `/api/v1/events/my-events` | Organizer | List caller's own events (any status) |
+| `GET` | `/api/v1/events/{event_id}` | Optional Auth | Get event (non-published visible only to owner/admin) |
+| `POST` | `/api/v1/events` | Organizer | Create a `draft` event |
+| `PATCH` | `/api/v1/events/{event_id}` | Organizer | Update own `draft` or `rejected` event |
+| `PATCH` | `/api/v1/events/{event_id}/banner` | Organizer | Set or clear event banner image URL |
+| `POST` | `/api/v1/events/{event_id}/banner/upload` | Organizer | Upload JPEG/PNG/WebP banner (max 5 MB) |
+| `DELETE` | `/api/v1/events/{event_id}` | Organizer | Delete own `draft` or `rejected` event |
+| `POST` | `/api/v1/events/{event_id}/submit` | Organizer | Submit `draft`/`rejected` event for approval |
+| `POST` | `/api/v1/events/{event_id}/cancel` | Organizer / Admin | Cancel event (queues refunds for confirmed bookings) |
+| `POST` | `/api/v1/events/{event_id}/reschedule` | Organizer / Admin | Reschedule published upcoming event |
+
+### Ticket Types
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `GET` | `/api/v1/events/{event_id}/ticket-types` | Optional Auth | List active ticket types and availability |
+| `GET` | `/api/v1/events/{event_id}/ticket-types/manage` | Organizer | List all ticket types and counters for own event |
+| `POST` | `/api/v1/events/{event_id}/ticket-types` | Organizer | Add ticket type to own published event |
+| `PATCH` | `/api/v1/ticket-types/{ticket_type_id}` | Organizer | Update own event's ticket type |
+
+### Bookings, Payments & Webhooks
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `POST` | `/api/v1/bookings` | Customer | Create booking hold (supports `Idempotency-Key`) |
+| `GET` | `/api/v1/bookings` | Customer | List caller's bookings |
+| `GET` | `/api/v1/bookings/{booking_id}` | Customer | Get booking detail |
+| `GET` | `/api/v1/bookings/{booking_id}/tickets/download` | Customer | Download combined booking PDF |
+| `POST` | `/api/v1/bookings/{booking_id}/cancel` | Customer | Cancel booking (queues refund if captured) |
+| `POST` | `/api/v1/bookings/{booking_id}/confirm-free` | Customer | Confirm zero-total pending booking |
+| `POST` | `/api/v1/bookings/{booking_id}/payments` | Customer | Create or replay Razorpay order (`201`/`200`) |
+| `POST` | `/api/v1/payments/verify` | Customer | Verify Razorpay Checkout signature and capture (`200`/`202`) |
+| `POST` | `/api/v1/webhooks/razorpay` | Signature-verified | Razorpay webhook receiver (max 128 KB body) |
+
+### Tickets, Check-In & Organizer Reports
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `GET` | `/api/v1/tickets/me` | Customer | List caller's issued tickets |
+| `GET` | `/api/v1/tickets/{ticket_id}` | Customer | Get ticket detail |
+| `GET` | `/api/v1/tickets/{ticket_id}/qr` | Customer | Get inline QR PNG (`private, no-store`) |
+| `GET` | `/api/v1/tickets/{ticket_id}/download` | Customer | Download single ticket A4 PDF |
+| `POST` | `/api/v1/tickets/validate` | Organizer / Admin | Read-only QR ticket validation |
+| `POST` | `/api/v1/tickets/check-in` | Organizer / Admin | Atomic single-use QR check-in |
+| `GET` | `/api/v1/events/{event_id}/tickets` | Organizer | List issued tickets for own event |
+| `GET` | `/api/v1/events/{event_id}/check-in-stats` | Organizer | Get check-in counts for own event |
+| `GET` | `/api/v1/events/{event_id}/check-ins` | Organizer | List append-only scan logs for own event |
+
+### Organizer Analytics (`/api/v1/organizer/analytics`)
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `GET` | `/api/v1/organizer/analytics/overview` | Organizer | Overview KPIs |
+| `GET` | `/api/v1/organizer/analytics/revenue` | Organizer | Revenue breakdown |
+| `GET` | `/api/v1/organizer/analytics/bookings` | Organizer | Booking metrics |
+| `GET` | `/api/v1/organizer/analytics/events` | Organizer | Event performance (paginated) |
+| `GET` | `/api/v1/organizer/analytics/ticket-sales` | Organizer | Ticket sales by type (paginated) |
+| `GET` | `/api/v1/organizer/analytics/check-ins` | Organizer | Check-in rate report |
+
+### Admin (`/api/v1/admin`)
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `GET` | `/api/v1/admin/users` | Admin | Search and list users |
+| `PATCH` | `/api/v1/admin/users/{user_id}/role` | Admin | Change a user's role |
+| `POST` | `/api/v1/admin/categories` | Admin | Create category |
+| `PATCH` | `/api/v1/admin/categories/{category_id}` | Admin | Rename category |
+| `GET` | `/api/v1/admin/events` | Admin | List all events (filterable) |
+| `GET` | `/api/v1/admin/events/pending` | Admin | List events awaiting approval |
+| `POST` | `/api/v1/admin/events/{event_id}/approve` | Admin | Approve pending event |
+| `POST` | `/api/v1/admin/events/{event_id}/reject` | Admin | Reject pending event with reason |
+| `GET` | `/api/v1/admin/refunds` | Admin | List refunds (filterable by `status`) |
+| `GET` | `/api/v1/admin/tickets/stats` | Admin | Platform ticket totals and scan outcomes |
+| `GET` | `/api/v1/admin/system/status` | Admin | DB, Redis, Celery heartbeat, and email outbox status |
+| `GET` | `/api/v1/admin/analytics/overview` | Admin | Platform overview metrics |
+| `GET` | `/api/v1/admin/analytics/users` | Admin | User growth/role report |
+| `GET` | `/api/v1/admin/analytics/events` | Admin | Platform event report |
+| `GET` | `/api/v1/admin/analytics/revenue` | Admin | Platform revenue report |
+| `GET` | `/api/v1/admin/analytics/bookings` | Admin | Platform booking report |
+
+---
+
+## Local Development Setup
+
+All commands below target **Windows PowerShell**.
+
+### Prerequisites
 - Python 3.12 or newer
+- Node.js (with npm) for the frontend
+- PostgreSQL running on `localhost:5432`
 - Git
-- PostgreSQL (16 or 17) running on `localhost:5432`
+- *(Optional)* Redis server running on `localhost:6379` (for shared rate limits, idempotency keys, Celery tasks, and test suite)
+- *(Optional)* Local SMTP sink such as Mailpit (`localhost:1025`) if testing email delivery
 
-## Local setup
-
-### 1. Clone and enter the project
+### 1. Clone the Repository
 
 ```powershell
-git clone <your-repo-url> Eventora
+git clone https://github.com/manavchauhan9003-max/Eventora.git
 cd Eventora
 ```
 
-### 2. Create and activate a virtual environment
+### 2. Create and Activate the Python Virtual Environment
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
-If PowerShell blocks the script, run this once:
+If PowerShell blocks script execution, run once:
 
 ```powershell
 Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
 ```
 
-### 3. Install dependencies
+### 3. Install Backend Dependencies
 
 ```powershell
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 4. Configure environment variables
+### 4. Configure Environment Variables
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Open `.env` and set `POSTGRES_PASSWORD` to your real PostgreSQL password.
-
-### 5. Create the database
+Generate strong random values for `SECRET_KEY` and `QR_SIGNING_KEY` (each must be at least 32 characters and distinct in production):
 
 ```powershell
-psql -U postgres -h localhost -c "CREATE DATABASE eventora_db;"
+python -c "import secrets; print(secrets.token_urlsafe(64))"
 ```
 
-If `psql` is not recognized, add PostgreSQL to PATH for this terminal (adjust the version folder):
+Update `.env` with your local PostgreSQL credentials and generated keys. Set `REDIS_ENABLED=false` if you are not running Redis locally.
+
+### 5. Create Local PostgreSQL Databases
+
+Create both the development database (`eventora_db` or your `POSTGRES_DB` value) and the test database (`eventora_test_db` required by `tests/conftest.py`):
 
 ```powershell
-$env:Path += ";C:\Program Files\PostgreSQL\17\bin"
+psql -U postgres -c "CREATE DATABASE eventora_db;"
+psql -U postgres -c "CREATE DATABASE eventora_test_db;"
 ```
 
-### 6. Apply migrations
+### 6. Run Database Migrations
 
 ```powershell
 alembic upgrade head
 ```
 
-### 7. Run the server
+### 7. Bootstrap the First Admin User
 
 ```powershell
-uvicorn app.main:app --reload
+python -m scripts.create_admin --email admin@example.com --name "Admin User"
 ```
 
-- API: http://127.0.0.1:8000
-- Swagger UI: http://127.0.0.1:8000/docs
-- ReDoc: http://127.0.0.1:8000/redoc
-- OpenAPI schema: http://127.0.0.1:8000/openapi.json
+The password is prompted securely and never stored in shell history.
 
-`--reload` is for development only.
-
-## Configuration
-
-All configuration is loaded once through `app/core/config.py` (`get_settings()`).
-Values come from OS environment variables first, then the `.env` file, then defaults.
-The app refuses to start if a required variable is missing or invalid.
-
-| Variable | Description | Default |
-|---|---|---|
-| `APP_NAME` | API title shown in docs | `Eventora API` |
-| `ENVIRONMENT` | `development`, `testing` or `production` | `development` |
-| `DEBUG` | Enable debug mode | `false` |
-| `POSTGRES_USER` | Database user | **required** |
-| `POSTGRES_PASSWORD` | Database password | **required** |
-| `POSTGRES_HOST` | Database host | `localhost` |
-| `POSTGRES_PORT` | Database port (1–65535) | `5432` |
-| `POSTGRES_DB` | Database name | **required** |
-
-Notes:
-
-- `.env` is git-ignored. Never commit real secrets. Commit only `.env.example`.
-- The database URL is built with `sqlalchemy.engine.URL.create`, which escapes special characters in passwords.
-- The password is stored as `SecretStr`, so it is masked in logs and `repr`.
-- When adding a new variable, update `.env.example` and this table.
-
-## API endpoints
-
-| Method | Path | Purpose | Success | Failure |
-|---|---|---|---|---|
-| GET | `/` | Welcome message and docs link | 200 | – |
-| GET | `/health` | Liveness: process is running (no DB check) | 200 `{"status": "ok"}` | – |
-| GET | `/health/ready` | Readiness: database accepts queries | 200 `{"status": "ready", "database": "up"}` | 503 `{"detail": "Database unavailable"}` |
-
-Quick check from PowerShell:
+### 8. Install Frontend Dependencies
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:8000/
-Invoke-RestMethod http://127.0.0.1:8000/health
-Invoke-RestMethod http://127.0.0.1:8000/health/ready
+cd frontend
+npm install
+cd ..
 ```
-
-## Database architecture
-
-- **Sync SQLAlchemy** is used deliberately. Endpoints are `def`, so FastAPI runs them in a threadpool and blocking DB calls are safe. It keeps transactions and row locking simple, and it works naturally with Alembic, Celery and Pytest.
-- **One engine** (shared) with explicit pool settings in `app/database/session.py`:
-
-  | Setting | Value | Meaning |
-  |---|---|---|
-  | `pool_pre_ping` | `True` | Test a connection before lending it out |
-  | `pool_size` | 5 | Connections kept open |
-  | `max_overflow` | 10 | Extra temporary connections |
-  | `pool_timeout` | 30 | Seconds to wait for a free connection |
-  | `pool_recycle` | 1800 | Replace connections older than 30 minutes |
-
-  Maximum DB connections ≈ `workers × (pool_size + max_overflow)`. Keep this below PostgreSQL's `max_connections`.
-- **One session per request** via the `get_db` dependency. Use it in endpoints as `db: DbSession`.
-- `get_db` never commits. The service layer decides when to commit. Closing a session rolls back uncommitted work.
-- **Constraint naming convention** is defined on `Base.metadata` so Alembic migrations are predictable.
-- Use SQLAlchemy 2.0 style only: `select()` with `db.execute()` / `db.scalars()`, and `Mapped` / `mapped_column`. Do not use `session.query()`.
-
-## Migrations (Alembic)
-
-Alembic reads the database URL from the app settings (not from `alembic.ini`) and uses `Base.metadata` from the models.
-
-```powershell
-alembic upgrade head                           # apply all migrations
-alembic revision --autogenerate -m "message"   # create a migration from model changes
-alembic downgrade -1                           # undo the last migration
-alembic downgrade base                         # undo everything
-alembic current                                # show the applied revision
-alembic history --verbose                      # show the revision chain
-```
-
-Rules:
-
-1. **Every new model must be imported in `app/models/__init__.py`**, otherwise autogenerate cannot see it and produces an empty migration.
-2. **Always review generated migrations before applying them.** Autogenerate cannot detect renames (it emits drop + add, which deletes data).
-3. **Never edit a migration that has already been applied.** Create a new one instead.
-4. Never use `Base.metadata.create_all()` alongside Alembic.
-
-## Tests
-
-```powershell
-pytest                          # run all tests
-pytest -v                       # verbose
-pytest -x                       # stop at first failure
-pytest -k readiness -v          # only tests whose name contains "readiness"
-pytest tests/test_config.py -v  # one file
-```
-
-- `tests/test_system.py` – endpoint tests plus database integration tests, including a simulated database outage (via `app.dependency_overrides`) that checks the 503 response does not leak internal error details.
-- `tests/test_config.py` – settings validation (defaults, required fields, invalid values, secret masking, URL escaping). These tests pass `_env_file=None` and use `monkeypatch`, so they ignore your real `.env` and shell variables.
-- Integration tests need PostgreSQL running and `.env` configured.
-- Current tests only read from the development database (`SELECT 1`). A dedicated `eventora_test_db` will be added before tests start writing data (Phase 2).
-
-## Git workflow
-
-Commit in small steps using Conventional Commit prefixes:
-
-```powershell
-git add .
-git commit -m "feat: add something"   # also: fix:, chore:, docs:, test:, refactor:
-```
-
-`.venv/` and `.env` are git-ignored. After installing a new package, refresh the pinned dependencies:
-
-```powershell
-pip freeze | Out-File -Encoding utf8 requirements.txt
-```
-
-(Use `Out-File -Encoding utf8`. In Windows PowerShell 5.1, `>` writes UTF-16, which `pip install -r` cannot read.)
-
-## Troubleshooting
-
-| Symptom | Likely cause | Fix |
-|---|---|---|
-| `running scripts is disabled` | PowerShell execution policy | `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned` |
-| `ModuleNotFoundError: No module named 'app'` | Wrong working directory | Run commands from the project root |
-| `'uvicorn' is not recognized` | venv not active | Activate it, or use `python -m uvicorn app.main:app --reload` |
-| `ValidationError ... Field required` on startup | `.env` missing, misnamed or incomplete | Check `.env` is in the project root and has all required variables |
-| `password authentication failed` | Wrong `POSTGRES_PASSWORD` | Fix `.env`, restart the server (settings are cached at startup) |
-| `database "eventora_db" does not exist` | Database not created | Run the `CREATE DATABASE` command |
-| `connection refused` | PostgreSQL service stopped | `Get-Service -Name "postgresql*"`, then `Start-Service` (as Administrator) |
-| `/health/ready` returns 503 | Database unreachable | Check the Uvicorn terminal for the logged traceback |
-| `Target database is not up to date` | Unapplied migrations | `alembic upgrade head` |
-| Alembic autogenerate is empty | Model not imported | Add the import to `app/models/__init__.py` |
-| `QueuePool limit ... reached` | Sessions not being closed | Use `DbSession` or `with SessionLocal()` |
-| Port 8000 already in use | Old server still running | Stop it, or use `--port 8001` |
-
-## Roadmap
-
-1. ~~Phase 1: Project setup and backend architecture~~
-2. ~~Phase 2: Users, authentication (JWT), role-based access control~~
-3. ~~Phase 3: Events, organizer management, admin approval~~
-4. ~~Phase 4: Ticket types, inventory and bookings (concurrency-safe)~~
-5. ~~Phase 5: Razorpay test-mode payments, webhooks, idempotency, refunds~~
-6. ~~Phase 6: Digital tickets, QR codes, PDF downloads, QR check-in~~
-7. Phase 7: Redis and Celery (emails, booking expiry, reminders)
-8. Phase 8: Admin and reporting
-9. Phase 9: Hardening (rate limiting, caching, logging)
-10. Phase 10: Docker, CI, full test suite, React integration
-
-
-| `SECRET_KEY` | JWT signing key, at least 32 chars. Generate: `python -c "import secrets; print(secrets.token_urlsafe(64))"` | **required** |
-| `JWT_ALGORITHM` | Signing algorithm (only `HS256` supported) | `HS256` |
-| `JWT_ISSUER` | `iss` claim value | `eventora` |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | Access token lifetime (1–1440) | `15` |
-| `REFRESH_TOKEN_EXPIRE_DAYS` | Refresh token lifetime (1–90) | `7` |
-
-| POST | `/api/v1/auth/register` | Create a customer account | 201 | 409 duplicate, 422 invalid |
-| POST | `/api/v1/auth/login` | Form login (`username` = email) → access token | 200 | 401 bad credentials, 403 disabled |
-| POST | `/api/v1/auth/refresh` | Rotate refresh token → new access + refresh token | 200 | 401 invalid/expired/reused |
-| POST | `/api/v1/auth/logout` | Revoke a refresh token | 204 | 422 invalid body |
-| PATCH | `/api/v1/admin/users/{id}/role` | Admin only: set role to customer/organizer | 200 | 401, 403, 404, 409, 422 |
-| GET | `/api/v1/rbac-demo/{customer,organizer,admin}` | Temporary RBAC demo routes | 200 | 401, 403 |
-
-### Test database
-
-Tests run against a **separate** database and never touch `eventora_db`:
-
-```powershell
-psql -U postgres -h localhost -c "CREATE DATABASE eventora_test_db;"
-pytest
-```
-
-`tests/conftest.py` points the app at `eventora_test_db`, applies the Alembic migrations once per run,
-and truncates all tables before every test. It refuses to run against any other database or a non-local host.
-
-
-## Events (Phase 3)
-
-Lifecycle: `draft → pending_approval → published`, with `rejected` (edit and resubmit),
-`cancelled` and `completed`. All status changes go through `app/services/event_status.py`.
-
-| Method | Path | Who | Notes |
-|---|---|---|---|
-| GET | `/api/v1/categories` | public | filter dropdown |
-| POST/PATCH | `/api/v1/admin/categories[/{id}]` | admin | create, rename |
-| GET | `/api/v1/events` | public | published, upcoming. `q`, `category_id`, `city`, `date_from`, `date_to`, `sort_by`, `order`, `page`, `page_size` |
-| GET | `/api/v1/events/{id}` | public / owner / admin | non-visible events return 404 |
-| POST | `/api/v1/events` | organizer | creates a draft |
-| GET | `/api/v1/events/my-events` | organizer | own events, `status` filter |
-| PATCH/DELETE | `/api/v1/events/{id}` | owner | draft or rejected only |
-| POST | `/api/v1/events/{id}/submit` | owner | draft/rejected to pending |
-| POST | `/api/v1/events/{id}/cancel` | owner or admin | |
-| GET | `/api/v1/admin/events[/pending]` | admin | pending is oldest first |
-| POST | `/api/v1/admin/events/{id}/approve` / `reject` | admin | reject needs `reason` |
-
-Rules: non-owners get 404 (not 403); invalid transitions get 409; datetimes must carry a timezone;
-page size max 100. Route order matters: `/my-events` is declared before `/{event_id}`.
-Known gaps: `completed` is derived at read time until Phase 7; title search is a sequential
-`ILIKE` (add a `pg_trgm` index if the table grows).
-
-| `BOOKING_HOLD_MINUTES` | How long a pending booking holds tickets (1–120) | `15` |
-| `BOOKING_MAX_ITEMS` | Max ticket types per booking | `5` |
-| `BOOKING_MAX_QUANTITY_PER_ITEM` | Max quantity of one ticket type per booking | `10` |
-| `REDIS_ENABLED` | Use Redis helpers (idempotency, hold markers). The app works without it | `false` |
-| `REDIS_HOST` / `REDIS_PORT` / `REDIS_DB` | Redis location (tests use DB 15) | `localhost` / `6379` / `0` |
-| `REDIS_PASSWORD` | Optional Redis password | none |
-
-| POST | `/api/v1/events/{id}/ticket-types` | owner organizer | published, not-ended events only |
-| GET | `/api/v1/events/{id}/ticket-types` | public | active types, `quantity_available`, `on_sale` |
-| GET | `/api/v1/events/{id}/ticket-types/manage` | owner organizer | all types with inventory counters |
-| PATCH | `/api/v1/ticket-types/{id}` | owner organizer | cannot lower total below reserved + sold |
-
-| POST | `/api/v1/bookings` | customer | holds tickets; server computes prices; 409 when sold out |
-| GET | `/api/v1/bookings` | customer | own bookings, newest first, paginated |
-| GET | `/api/v1/bookings/{id}` | customer | own booking only (404 otherwise) |
-
-| POST | `/api/v1/bookings/{id}/cancel` | customer | own booking; releases reserved or sold tickets |
-
-| POST | `/api/v1/bookings` | customer | optional `Idempotency-Key` header (8-64 chars): a retry returns the same booking (200 + `Idempotent-Replay: true`) |
-
-
-## Bookings (Phase 4)
-
-| Method | Path | Who | Notes |
-|---|---|---|---|
-| POST | `/api/v1/events/{id}/ticket-types` | owner organizer | published, not-ended events only |
-| GET | `/api/v1/events/{id}/ticket-types` | public | active types with `quantity_available` |
-| GET | `/api/v1/events/{id}/ticket-types/manage` | owner organizer | all types and counters |
-| PATCH | `/api/v1/ticket-types/{id}` | owner organizer | cannot lower total below reserved + sold |
-| POST | `/api/v1/bookings` | customer | holds tickets; optional `Idempotency-Key` header |
-| GET | `/api/v1/bookings`, `/api/v1/bookings/{id}` | customer | own bookings only (404 otherwise) |
-| POST | `/api/v1/bookings/{id}/cancel` | customer | releases reserved or sold tickets |
-
-Money is integer paise. Prices are read from the database and snapshotted on each booking item.
-Inventory: `available = total - reserved - sold`. A PostgreSQL CHECK enforces `reserved + sold <= total`.
-
-**Concurrency rules.** Locks are always taken in this order: event, then ticket types by ascending id,
-then bookings by ascending id. Bookings take the event `FOR SHARE`; cancel/approve take it `FOR UPDATE`.
-No Redis or network call happens while row locks are held.
-
-**Expiry.** Holds last `BOOKING_HOLD_MINUTES`. Expired holds are released lazily when someone books the
-same ticket types, and by `python -m scripts.expire_bookings` (Celery will schedule it in Phase 7).
-
-**Redis is optional and fail-open.** It only deduplicates retries via `Idempotency-Key` (best effort).
-Without Redis bookings work normally; retries are just not deduplicated.
-
-**Operations.**
-```powershell
-python -m scripts.expire_bookings   # release overdue holds
-python -m scripts.check_inventory   # audit counters against bookings (exit code 1 on mismatch)
-```
-
-Known gaps: there is no confirm endpoint until payments (Phase 6); refunds on cancelling paid bookings
-(Phase 6); no rate limiting or per-customer ticket limits (Phase 9); idempotency is best effort, an exact
-version needs a unique `(customer_id, key)` row in PostgreSQL.
-
-
-## Payments data model (Phase 5)
-
-| Table | Purpose |
-|---|---|
-| `payments` | One row per Razorpay order. At most one *live* (`initiated`/`created`) payment per booking. |
-| `refunds` | Full refunds only. At most one non-failed refund per payment. |
-| `payment_webhook_events` | One row per Razorpay event; the unique event ID is the deduplication. |
-
-All amounts are integer paise (INR only). No endpoint exists yet; they arrive in the next steps.
-
-| `RAZORPAY_KEY_ID` | Public key ID (`rzp_test_...`; `rzp_live_...` only in production) | none |
-| `RAZORPAY_KEY_SECRET` | API secret. Server only, never sent to clients | none |
-| `RAZORPAY_WEBHOOK_SECRET` | Secret you choose when creating the Dashboard webhook | none (required in production) |
-| `RAZORPAY_TIMEOUT_SECONDS` | Timeout for Razorpay API calls (1–60) | `10` |
-| `PAYMENT_WINDOW_MINUTES` | How long a booking is held while the customer pays (1–120) | `15` |
-
-| POST | `/api/v1/bookings/{id}/payments` | customer | creates (or returns) the Razorpay order; no body, amount comes from the booking; 200 on replay, 201 on create |
-| POST | `/api/v1/bookings/{id}/confirm-free` | customer | confirms a pending booking whose total is 0 |
-
-| POST | `/api/v1/payments/verify` | customer | body: Checkout's order id, payment id, signature. 200 confirmed, 202 authorized-not-captured, 400 bad signature, 409 mismatch or unfulfilled (refund queued) |
-
-| POST | `/api/v1/webhooks/razorpay` | public (HMAC signature) | Razorpay events: payment.captured, order.paid, payment.failed, refund.processed, refund.failed. 200 processed/ignored/duplicate/failed, 400 bad signature, 500 retry |
-
-| POST | `/api/v1/bookings/{id}/cancel` | customer | a paid booking is refunded in full until the event starts (409 afterwards) |
-| GET | `/api/v1/admin/refunds` | admin | refunds newest first; `?status=failed` shows ones needing attention |## Payments (Phase 5, Razorpay test mode)
-
-Flow: `POST /bookings` holds tickets → `POST /bookings/{id}/payments` creates the order → Razorpay Checkout in
-the browser → `POST /payments/verify` and the Razorpay webhook both settle the payment (idempotently).
-The server alone decides a booking is paid: signature **and** the provider's own record must agree.
-
-| Method | Path | Who | Notes |
-|---|---|---|---|
-| POST | `/api/v1/bookings/{id}/payments` | customer | no body; amount from the booking; 201 new, 200 replay |
-| POST | `/api/v1/bookings/{id}/confirm-free` | customer | only when the total is 0 |
-| POST | `/api/v1/payments/verify` | customer | order id, payment id, signature from Checkout |
-| POST | `/api/v1/webhooks/razorpay` | public (HMAC) | payment.captured, order.paid, payment.failed, refund.processed, refund.failed |
-| POST | `/api/v1/bookings/{id}/cancel` | customer | a paid booking is refunded in full until the event starts |
-| GET | `/api/v1/admin/refunds` | admin | `?status=failed` shows refunds needing attention |
-
-Configuration: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `RAZORPAY_TIMEOUT_SECONDS`,
-`PAYMENT_WINDOW_MINUTES`, `CORS_ORIGINS` (see the configuration table). Key prefixes are enforced:
-`rzp_test_` outside production, `rzp_live_` in production.
-
-Operations:
-```powershell
-python -m scripts.check_razorpay       # one Rs 1 test-mode order, no payment
-python -m scripts.process_refunds      # send queued refunds (Celery will schedule this later)
-python -m scripts.send_test_webhook --event payment.captured --order-id order_X --amount 20000
-python -m scripts.check_inventory      # counters vs bookings
-```
-Manual testing: serve `docs/checkout-test` with `python -m http.server 5500 --bind 127.0.0.1 --directory docs\checkout-test`
-and set `CORS_ORIGINS=http://127.0.0.1:5500`. Tests never reach the network: the `requests` library is blocked
-and Razorpay is replaced by a fake.
-
-Known limitations: INR only; full refunds only; accounts must use automatic capture; background refund
-processing is not durable without a scheduler; payments are not rate limited; no email receipts or tickets.
-
-## Tickets data model (Phase 6)
-
-| Table | Purpose |
-|---|---|
-| `tickets` | One row per admission. `ticket_code` is the human-readable code, `qr_token_hash` is the SHA-256 of the QR token (the raw token is never stored). |
-| `ticket_scan_logs` | Append-only audit of check-in attempts, successful or not. |
-
-Statuses: `valid`, `checked_in`, `cancelled`. "Expired" is derived (event end time has passed), never stored.
-Guarantees enforced by the database: one ticket per `(booking_item_id, sequence_no)`, one successful check-in per ticket
-(partial unique index), `checked_in` requires time and scanner, `cancelled` requires a timestamp.
-Relationships: booking 1—N tickets, booking item 1—N tickets, ticket type 1—N tickets, event 1—N tickets.
-Known gaps: tickets are not issued yet (Step 3); no holder names (the booking flow does not collect them).
-
-## Ticket issuance (Phase 6)
-
-Tickets are created inside the booking's confirmation transaction (`booking_service._apply_transition`), so
-verify, webhook and free confirmation all issue them, and a failure rolls the confirmation back.
-
-- One `Ticket` per purchased seat, with its own `ticket_code` and QR token. Quantity 3 gives 3 tickets.
-- Pending, failed, cancelled and late-paid bookings never get tickets.
-- Confirmed booking cancelled (by the customer or because the event was cancelled) gives all its tickets `cancelled`.
-- Idempotent: a repeat verify or webhook issues nothing new. `UNIQUE(booking_item_id, sequence_no)` is the backstop.
-- QR token = `HMAC-SHA256(QR_SIGNING_KEY, ticket_code)`. Only its SHA-256 hash is stored. **Changing `QR_SIGNING_KEY`
-  invalidates every QR code already issued**, so treat it like a database password.
-- `python -m scripts.backfill_tickets` issues tickets for bookings confirmed before Phase 6. Safe to repeat.
-
-Known gaps: no endpoints yet to view tickets (Step 5), QR images and PDFs (Steps 4–5), and check-in (Step 6).
-
-## QR validation and check-in (Phase 6)
-
-| Method | Path | Who | Notes |
-|---|---|---|---|
-| POST | `/api/v1/tickets/validate` | organizer (own events) or admin | read-only; body `{"qr_token", "event_id"?}` |
-| POST | `/api/v1/tickets/check-in` | organizer (own events) or admin | atomic; one success per ticket |
-
-Outcomes (`detail.code`): `invalid` 404, `unauthorized` 403, `event_mismatch` 422, `already_checked_in` 409,
-`cancelled` 409, `expired` 409. Customers get 403, anonymous callers 401.
-
-Check-in locks the ticket row (`SELECT ... FOR UPDATE`) and writes the ticket change and an audit row
-(`ticket_scan_logs`) in one transaction. A partial unique index guarantees one successful check-in per ticket
-even if the application logic failed. Refused scans are audited; malformed garbage is not.
-"Expired" means the event's end time has passed (or the event is completed); it is derived, never stored.
-The QR token is sent in the request body, never in the URL.
-Known gaps: no rate limiting on the scan endpoints (Phase 9); organizer ticket lists, check-in history and statistics are still to come.
-
-### Organizer views (Phase 6)
-
-| Method | Path | Who | Notes |
-|---|---|---|---|
-| GET | `/api/v1/events/{id}/tickets` | event owner or admin | `status` (valid, checked_in, cancelled, expired), `page`, `page_size`; no buyer information |
-| GET | `/api/v1/events/{id}/check-in-stats` | event owner or admin | totals, attendance rate, per ticket type |
-| GET | `/api/v1/events/{id}/check-ins` | event owner or admin | scan history, newest first (successful and refused) |
-| GET | `/api/v1/admin/tickets/stats` | admin | system-wide totals and scans by result |
-
-Events that are not yours return 404, not 403. "Expired" is derived from the event's end time, so the status filter,
-the stats and the scanner always agree. Scans of unknown tokens have no event and are not part of any event's history.
-Known gaps: no export (CSV), no per-scanner statistics, no date-range filters on the history.
-
-| `QR_SIGNING_KEY` | Secret used to derive ticket QR tokens, at least 32 chars. Generate: `python -c "import secrets; print(secrets.token_urlsafe(64))"`. **Changing it invalidates every issued QR code.** | **required** |
-
-## Digital tickets and check-in (Phase 6)
-
-### Ticket lifecycle
-
-```
-booking CONFIRMED ──► one ticket per purchased seat (status: valid)
-        │                       │
-        │                       ├── scanned at the gate ──► checked_in
-        │                       └── booking cancelled ────► cancelled
-        └── event end time passes ──► shown as "expired" (derived, never stored)
-```
-
-- Tickets are created inside the same database transaction that confirms the booking
-  (`booking_service._apply_transition`). The three confirmation paths (Razorpay verify,
-  webhook, free confirmation) all pass through that one function, so none can skip it.
-- Issuance is idempotent: the booking state machine, a count guard and
-  `UNIQUE(booking_item_id, sequence_no)` all prevent duplicates, including under retries.
-- If ticket creation fails, the whole confirmation rolls back. A booking is never
-  "confirmed without tickets".
-- Existing confirmed bookings from before Phase 6 are covered by `python -m scripts.backfill_tickets`.
-
-### QR security
-
-| Decision | Reason |
-|---|---|
-| Token = `EVT1.` + base64url(HMAC-SHA256(`QR_SIGNING_KEY`, ticket code)), 48 chars | The ticket code is printed on the ticket, so it cannot be the secret. The key never leaves the server. |
-| Only the SHA-256 hash of the token is stored | A database leak alone cannot forge or replay a ticket. |
-| The token is derived, not random | The QR image and PDF can be regenerated on demand without storing the token. |
-| Constant-time comparison (`hmac.compare_digest`) | No timing side channel. |
-| Token travels in a POST body | Never in URLs, access logs or browser history. |
-| The token and its hash are never in any API response | Enforced by an OpenAPI-schema test. |
-| Rotating `QR_SIGNING_KEY` invalidates every issued QR | Treat it as a deliberate, rare operation. |
-
-### Check-in workflow
-
-1. The organizer's scanner sends the QR payload to `POST /api/v1/tickets/validate` (read-only preview)
-   or `POST /api/v1/tickets/check-in` (admits the ticket).
-2. The server parses the payload, hashes it and looks the ticket up by the unique hash.
-3. The ticket row is locked (`SELECT ... FOR UPDATE`), the checks are repeated under the lock, and the
-   ticket and an audit row in `ticket_scan_logs` are written in one transaction.
-4. If two scanners scan the same ticket at once, exactly one is admitted. The other gets
-   `already_checked_in`. A partial unique index (`UNIQUE(ticket_id) WHERE result = 'checked_in'`)
-   enforces this in the database even if the application code were wrong.
-5. Every refused scan is audited, and malformed garbage is not.
-
-Check-in is allowed any time until the event ends. Organizers act only on their own events, and admins on any.
-"Expired" is derived from the event's end time and never stored, because nothing updates a stored
-value until a scheduler exists (Phase 7).
-
-### Tables
-
-| Table | Purpose |
-|---|---|
-| `tickets` | One row per admission: code, sequence number, QR token hash, status, check-in time and scanner. |
-| `ticket_scan_logs` | Append-only audit of every scan and its result. |
-
-Relationships: `bookings 1—N tickets`, `booking_items 1—N tickets`, `events 1—N tickets`,
-`users 1—N tickets` (customer), `tickets 1—N ticket_scan_logs`. Foreign keys are `RESTRICT`.
-
-### Endpoints
-
-| Method | Path | Who | Purpose |
-|---|---|---|---|
-| POST | `/api/v1/tickets/validate` | organizer, admin | Preview a scan without changing anything |
-| POST | `/api/v1/tickets/check-in` | organizer, admin | Admit a ticket (atomic) |
-| GET | `/api/v1/events/{id}/tickets` | event owner, admin | Tickets of an event, filter by `status`, paginated, no buyer data |
-| GET | `/api/v1/events/{id}/check-in-stats` | event owner, admin | Issued, checked in, remaining, per ticket type |
-| GET | `/api/v1/events/{id}/check-ins` | event owner, admin | Scan history, newest first |
-| GET | `/api/v1/admin/tickets/stats` | admin | System-wide ticket and scan totals |
-| GET | `/api/v1/tickets/me` | customer | The customer's own tickets |
-| GET | `/api/v1/tickets/{ticket_id}` | customer | One ticket |
-| GET | `/api/v1/tickets/{ticket_id}/download` | customer | PDF with QR code |
-| GET | `/api/v1/bookings/{booking_id}/tickets/download` | customer | All tickets of a booking in one PDF |
-
-Scan request body: `{"qr_token": "<scanned text>", "event_id": 12}` (`event_id` is optional and pins the scan
-to one event so a ticket for another event is rejected).
-
-Scan outcomes (error body is `{"detail": {"code": "...", "message": "..."}}`):
-
-| code | HTTP | Meaning |
-|---|---|---|
-| `invalid` | 404 | Not a token we issued |
-| `unauthorized` | 403 | The event belongs to another organizer |
-| `event_mismatch` | 422 | Ticket belongs to a different event than the one pinned |
-| `already_checked_in` | 409 | Already used |
-| `cancelled` | 409 | Booking was cancelled |
-| `expired` | 409 | The event has ended |
-
-### Dependencies added
-
-| Package | Used for |
-|---|---|
-| `qrcode[pil]` (and Pillow) | Rendering the QR PNG |
-| `reportlab` | Building the PDF ticket |
-
-### Testing Phase 6
-
-```powershell
-pytest tests/test_ticket_model.py tests/test_ticket_issuance.py tests/test_ticket_qr.py `
-       tests/test_ticket_schema.py tests/test_ticket_checkin.py tests/test_ticket_reports.py `
-       tests/test_ticket_security.py -v
-```
-
-These tests need PostgreSQL (`eventora_test_db`) and the test settings in `tests/conftest.py`.
-
-### Known limitations
-
-- No rate limiting on the scan endpoints (Phase 9).
-- Scans of unknown tokens are not tied to an event, so they are absent from an event's history.
-- Cancelling a confirmed booking also cancels any checked-in tickets of that booking (allowed only before the event starts).
-- Emails and automatic ticket delivery arrive with Celery (Phase 7).
-
-
-## Phase 7: Background jobs, email, analytics and hardening
-
-### Running locally (Windows PowerShell)
-
-PostgreSQL and Redis must be running. Use one terminal for each process.
-
-```powershell
-uvicorn app.main:app --reload
-celery -A app.tasks.celery_app worker --pool=solo --loglevel=info
-celery -A app.tasks.celery_app beat --loglevel=info
-```
-
-Run only **one** beat process, or tasks are scheduled twice.
-With `--pool=solo`, Celery task time limits are not enforced.
-
-### Notification lifecycle (transactional outbox)
-
-1. A business change and a row in `notification_outbox` are committed in the same transaction.
-2. Beat triggers the dispatcher every 10 seconds.
-3. The worker claims a due row and sends the email with no row lock held.
-4. The row becomes `sent`, `skipped` (no longer true) or `failed`.
-
-- A unique `dedupe_key` allows one row per business fact.
-- Temporary failures are retried with a doubling delay (30 seconds up to 1 hour), 8 attempts at most.
-- Emails older than 2 days are skipped.
-- Sent and skipped rows are deleted after 90 days.
-- Delivery is **at least once**: a crash between sending and saving can repeat an email.
-
-### Email
-
-Templates are in `app/templates/email/` (HTML and plain text). The booking confirmation email also
-covers payment success and ticket delivery, with the tickets attached as a PDF.
-
-For local testing:
-
-```powershell
-pip install aiosmtpd
-python -m aiosmtpd -n -l localhost:1025
-```
-
-Set `EMAIL_ENABLED=true`, `SMTP_HOST=localhost`, `SMTP_PORT=1025`, `SMTP_SECURITY=none`.
-For a real provider, use `starttls` or `ssl` and keep the credentials in `.env`.
-Test it with `python -m scripts.send_test_email you@example.com`.
-
-### Scheduled tasks
-
-| Task | Every |
-|---|---|
-| Send outbox emails | 10 seconds |
-| Release expired booking holds | 1 minute |
-| Worker heartbeat | 1 minute |
-| Queue event reminders | 5 minutes |
-| Process pending refunds | 5 minutes |
-| Mark ended events completed | 10 minutes |
-| Purge old refresh sessions | 1 day |
-| Purge old outbox rows | 1 day |
-
-Reminder times come from `REMINDER_OFFSETS_HOURS` (for example `168,24`).
-Rescheduling or cancelling an event stops outdated reminders from being sent.
-
-### Analytics
-
-Organizer (own events only), under `/api/v1/organizer/analytics/`:
-`overview`, `revenue`, `bookings`, `events`, `ticket-sales`, `check-ins`.
-
-Administrator (whole platform), under `/api/v1/admin/analytics/`:
-`overview`, `users`, `events`, `revenue`, `bookings`.
-
-Date filters `date_from` and `date_to` are inclusive, in `timezone` (default `Asia/Kolkata`).
-Trends default to about 30 days (by day) or 12 months (by month).
-
-| Metric | Meaning |
-|---|---|
-| `total_events`, `published_events` | Current counts, not date filtered |
-| `total_bookings` | Bookings created in the period |
-| `confirmed_bookings` | Of those, the ones confirmed now |
-| `tickets_sold` (overview) | Quantity on bookings confirmed now, by confirmation date |
-| `gross_paise` | Captured payments for bookings that were confirmed, by capture date. Late payments are excluded |
-| `refunded_paise` | Processed refunds of that revenue, by processing date |
-| `net_paise` | Gross minus refunded |
-| `pending_refunds_paise` | Refunds still owed now, not date filtered |
-| `conversion_percent` | Ever-confirmed bookings ÷ bookings no longer pending |
-| `check_in_percent` | Checked-in tickets ÷ tickets not cancelled |
-| Admin `payments`, `refunds` | All money received and returned, including late payments |
-
-### Rate limits
-
-Exceeding a limit returns `429` with `Retry-After`.
-
-| Action | Default | Counted per |
-|---|---|---|
-| Login | 5 per minute, and 20 per minute | IP + email, and IP |
-| Register | 5 per hour | IP |
-| Refresh, logout | 30 per minute | IP |
-| Google OAuth start | 20 per minute | IP |
-| Google OAuth callback | 20 per minute | IP |
-| Google OAuth code exchange | 20 per minute | IP |
-| Google OAuth account link start | 10 per minute | User |
-| Create booking, create payment | 10 per minute | User |
-| Validate and check in tickets | 120 per minute | Staff member |
-| Badly signed webhooks | 30 per minute | IP |
-
-Correctly signed webhooks are not limited. If Redis is unavailable, each process falls back to a
-bounded LRU in-memory counter (evicting expired entries first, then oldest entries — never wiping
-all active counters).
-
-Behind a reverse proxy, configure proxy trust in **one layer only** (Uvicorn's
-`ProxyHeadersMiddleware` overwrites `scope["client"]` without keeping the original socket peer IP,
-so enabling both layers with mismatched trust lists can misidentify the client IP):
-
-- **Option A — App-level trust (recommended):** Start Uvicorn with `--no-proxy-headers` and set
-  `TRUSTED_PROXY_IPS="<exact proxy IP(s) or CIDR(s)>"` (uses strict right-to-left
-  `X-Forwarded-For` validation and normalizes IPv4-mapped IPv6 addresses).
-- **Option B — Uvicorn layer (when `X-Forwarded-Proto` rewriting is also needed):** Start Uvicorn
-  with `--forwarded-allow-ips="<exact proxy IP(s) or CIDR(s)>"` and leave `TRUSTED_PROXY_IPS`
-  empty.
-
-Never use `*` or `/0` in either setting. Note that Uvicorn enables `ProxyHeadersMiddleware`
-trusting `127.0.0.1` by default unless `--no-proxy-headers` is passed.
-
-### Health and monitoring
-
-| Endpoint | Purpose |
-|---|---|
-| `GET /health` | The process is running |
-| `GET /health/ready` | The database answers |
-| `GET /api/v1/admin/system/status` | Admin only: database, Redis, worker heartbeat, outbox backlog |
-
-Each response carries `X-Request-ID`, and log lines include it (tasks use the task ID).
-Production logs are JSON. Known secret patterns are masked, and exception messages are withheld
-outside development.
-
-### Database changes
-
-Migration `3694c71145dd` adds the `notification_outbox` table and `events.timezone`.
-
-### Known limitations
-
-- Cancelling a large event runs several queries per booking while holding locks.
-- Readiness checks only the database, because Redis is optional for the API.
-- Processed webhook records are not purged.
-- Public title search has no text-search index.
 
 ---
 
-## Google OpenID Connect (Sign-In & Registration)
+## Environment Variables Configuration
 
-Google authentication is an additive, optional sign-in provider alongside existing email/password authentication. Email/password registration, login (Argon2id), JWT access tokens, refresh-token rotation, logout revocation, and RBAC remain unchanged.
+Backend configuration is validated at startup by `app/core/config.py` using `pydantic-settings` (reads `.env` from the repository root). Values below are placeholders only.
 
-When the `GOOGLE_*` variables are left empty, all Google endpoints return `503 Service Unavailable`.
+### Required Backend Variables
 
-### Endpoints
-
-| Method | Path | Auth | Purpose |
-|---|---|---|---|
-| `GET` | `/api/v1/auth/google/start` | Public (`token` IP limit) | Creates single-use `state`, `nonce`, and PKCE `S256` verifier in `oauth_flows`, then redirects (`302`) to Google's consent screen. |
-| `GET` | `/api/v1/auth/google/callback` | Public (`token` IP limit) | Consumes `state`, exchanges the authorization code server-side, verifies the `RS256` ID token against Google's JWKS (`iss`, `aud`, `exp`, `iat`, `sub`, `nonce`, `email_verified`), resolves or creates the user, and redirects (`302`) to `GOOGLE_FRONTEND_CALLBACK_URL`. |
-| `POST` | `/api/v1/auth/google/exchange` | Public (`token` IP limit) | Exchanges the one-time handoff `code` (60s TTL) for a standard Eventora `TokenResponse` (`access_token`, `refresh_token`, `token_type`, `expires_in`) with `Cache-Control: no-store`. |
-| `POST` | `/api/v1/auth/google/link/start` | Bearer JWT (`token` user limit) | Returns `{ "authorization_url": "..." }` to explicitly link a Google identity to the currently signed-in account. |
-
-### Account Rules
-
-- **First-time Google user**: creates a `users` row with `role="customer"` and `hashed_password=NULL`, stores `(provider="google", provider_subject, provider_email)` in `oauth_accounts`, and queues the welcome email. Password login returns `401 Incorrect email or password`.
-- **Existing Google-linked user**: authenticates the linked user and preserves their existing Eventora role (OAuth never elevates privileges).
-- **Existing email/password user**: never silently linked by email. Callback redirects with `?error=account_exists_link_required`; the user must sign in with email/password and explicitly initiate `POST /api/v1/auth/google/link/start`.
-- **Account linking**: never modifies the user's `email`, `hashed_password`, or `role`. Prevents duplicate links (`409` / `provider_already_linked`) and cross-account takeover (`google_already_linked`).
-- **Token hygiene**: Google access, refresh, and ID tokens are discarded immediately and never stored or logged. Raw `state` and `exchange_code` values are stored only as SHA-256 hashes.
-
-### Callback Query Parameters
-
-Redirects always go to `GOOGLE_FRONTEND_CALLBACK_URL`:
-
-- `?code=<one-time-code>` — exchange via `POST /api/v1/auth/google/exchange` with `{"code": "<one-time-code>"}`.
-- `?linked=google` — authenticated account linking succeeded.
-- `?error=<code>` — one of: `oauth_cancelled`, `invalid_state`, `invalid_code`, `invalid_token`, `account_disabled`, `account_exists_link_required`, `google_already_linked`, `provider_already_linked`, `provider_error`.
-
-### Environment Variables
-
-All four required variables must be set together (or all left blank to disable):
-
-| Variable | Description | Example |
+| Variable | Example / Default | Purpose |
 |---|---|---|
-| `GOOGLE_CLIENT_ID` | OAuth 2.0 Web Client ID from Google Cloud Console | `12345.apps.googleusercontent.com` |
-| `GOOGLE_CLIENT_SECRET` | Client secret (backend only — never expose in frontend) | *(secret)* |
-| `GOOGLE_REDIRECT_URI` | Backend callback URL registered in Google Cloud Console (`https://` required in production) | `http://localhost:8000/api/v1/auth/google/callback` |
-| `GOOGLE_FRONTEND_CALLBACK_URL` | Allowlisted SPA URL where the backend redirects after callback (`https://` required in production) | `http://localhost:5173/login` |
-| `GOOGLE_OAUTH_TIMEOUT_SECONDS` | HTTP timeout for Google token/JWKS calls (1–60s) | `10` |
+| `POSTGRES_USER` | `postgres` | PostgreSQL username (no default) |
+| `POSTGRES_PASSWORD` | `change_me` | PostgreSQL password (no default) |
+| `POSTGRES_DB` | `eventora_db` | PostgreSQL database name (no default) |
+| `SECRET_KEY` | `<64+ random chars>` | Signs HS256 JWT access tokens (min 32 chars) |
+| `QR_SIGNING_KEY` | `<64+ random chars>` | HMAC key for ticket QR tokens (min 32 chars; must differ from `SECRET_KEY` in production) |
 
-### Google Cloud Console Setup
+### Application, Database & Booking Settings (Optional with Defaults)
 
-1. Open [Google Cloud Console](https://console.cloud.google.com/) and create or select a project.
-2. Go to **Google Auth platform** (or **APIs & Services → OAuth consent screen**):
-   - Choose **External** (or **Internal** for Google Workspace only).
-   - Fill in app name (**Eventora**), user support email, and developer contact email.
-   - Add scopes: `openid`, `email`, and `profile`.
-   - While in **Testing** mode, add the Google accounts you want to test under **Test users**.
-3. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
-   - Application type: **Web application**.
-   - Under **Authorized redirect URIs**, add the exact `GOOGLE_REDIRECT_URI`:
-     - Local development: `http://localhost:8000/api/v1/auth/google/callback`
-     - Production: `https://<your-api-domain>/api/v1/auth/google/callback`
-   - Copy the generated **Client ID** and **Client Secret**.
-4. Add `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, and `GOOGLE_FRONTEND_CALLBACK_URL` to your local `.env` (never commit `.env`).
-5. Run `alembic upgrade head` (applies migration `c8e4b2a91f07`) and restart the API.
-6. Ensure `CORS_ORIGINS` includes your frontend origin so `POST /api/v1/auth/google/exchange` and `POST /api/v1/auth/google/link/start` are allowed.
-7. Before going live, switch the OAuth consent screen to **In production**, use `https://` URLs for both `GOOGLE_REDIRECT_URI` and `GOOGLE_FRONTEND_CALLBACK_URL`, and schedule the Celery task `cleanup.purge_oauth_flows` periodically if desired.
+| Variable | Default | Purpose |
+|---|---|---|
+| `APP_NAME` | `Eventora API` | FastAPI application title |
+| `ENVIRONMENT` | `development` | `development`, `testing`, or `production` |
+| `DEBUG` | `false` (`.env.example`: `true`) | Must be `false` in production |
+| `POSTGRES_HOST` | `localhost` | PostgreSQL hostname |
+| `POSTGRES_PORT` | `5432` | PostgreSQL port |
+| `DB_POOL_SIZE` | `5` | SQLAlchemy connection pool size per process |
+| `DB_MAX_OVERFLOW` | `10` | Max extra connections under load |
+| `DB_POOL_TIMEOUT` | `30` | Connection pool wait timeout (seconds) |
+| `JWT_ALGORITHM` | `HS256` | JWT signing algorithm (only `HS256` allowed) |
+| `JWT_ISSUER` | `eventora` | Expected `iss` claim in access tokens |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Access token lifetime (1–1440) |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | Refresh session lifetime (1–90) |
+| `BOOKING_HOLD_MINUTES` | `15` | Pending reservation hold duration |
+| `BOOKING_MAX_ITEMS` | `5` | Max distinct ticket types per booking |
+| `BOOKING_MAX_QUANTITY_PER_ITEM` | `10` | Max seats per ticket type per booking |
+| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
+| `LOG_FORMAT` | `auto` | `auto` (JSON in prod, text otherwise), `json`, or `text` |
 
-### Frontend Integration Contract (Deferred — Phase D)
+### Redis & Celery (Optional)
 
-The editable frontend source (`src/`, `package.json`) is not present in this repository (`frontend/` contains only compiled `dist/` assets). When integrating into the frontend repo:
+| Variable | Default | Purpose |
+|---|---|---|
+| `REDIS_ENABLED` | `false` (`.env.example`: `true`) | Enables Redis client for rate limiting, idempotency, and heartbeat |
+| `REDIS_SSL` | `false` | Enables TLS (`rediss://` with required cert verification; use `true` for Upstash) |
+| `REDIS_HOST` | `localhost` | Redis hostname |
+| `REDIS_PORT` | `6379` | Redis port |
+| `REDIS_DB` | `0` | Redis DB index for app cache/limits (0–15) |
+| `REDIS_PASSWORD` | unset | Redis password/token |
+| `CELERY_REDIS_DB` | `1` | Redis DB index used as Celery broker (0–15) |
+| `REMINDER_OFFSETS_HOURS` | `24` | Comma-separated whole hours (1–720) before event start to queue reminders |
 
-1. **Login & Registration pages**: add a **Continue with Google** button that navigates to `${API_BASE_URL}/api/v1/auth/google/start` (with loading state and error banner).
-2. **Callback handling** on `GOOGLE_FRONTEND_CALLBACK_URL`:
-   - If `?code=...` is present, call `POST /api/v1/auth/google/exchange` with `{ code }`, strip the query string from history (`window.history.replaceState`), store tokens using the existing auth store (`access_token` in memory, `refresh_token` in `sessionStorage`), fetch `/api/v1/auth/me`, and redirect by role (`admin → /admin`, `organizer → /organizer`, `customer → /events`).
-   - If `?linked=google` is present, display a success message.
-   - If `?error=...` is present, map the code to a user-friendly message and strip the query string.
-3. **Profile page (account linking)**: add a **Link Google Account** button that calls `POST /api/v1/auth/google/link/start` with the Bearer token and redirects the browser to `data.authorization_url`.
+### Razorpay Payments (Optional — endpoints return `503` if unset)
 
-### Database Migration
+| Variable | Default | Purpose |
+|---|---|---|
+| `RAZORPAY_KEY_ID` | unset | Must start with `rzp_test_` outside prod and `rzp_live_` in prod |
+| `RAZORPAY_KEY_SECRET` | unset | Must be set together with `RAZORPAY_KEY_ID` |
+| `RAZORPAY_WEBHOOK_SECRET` | unset | Verifies `x-razorpay-signature`; required alongside keys in production |
+| `RAZORPAY_TIMEOUT_SECONDS` | `10.0` | HTTP timeout for Razorpay API calls |
+| `PAYMENT_WINDOW_MINUTES` | `15` | Payment window configuration |
 
-Migration `c8e4b2a91f07` (revises `3694c71145dd`) creates `oauth_accounts` and `oauth_flows`, and makes `users.hashed_password` nullable.
+### Google OpenID Connect (Optional — endpoints return `503` if unset)
 
-### Verification
+All four Google variables must be set together to enable Google authentication (HTTPS required in production):
 
-- `alembic check` reports no drift.
-- Google OIDC and existing auth/RBAC/security tests (`212 passed`) live in `tests/test_google_auth.py`, `tests/test_config.py`, and the existing auth test suite.
+| Variable | Default | Purpose |
+|---|---|---|
+| `GOOGLE_CLIENT_ID` | unset | Google OAuth 2.0 client ID |
+| `GOOGLE_CLIENT_SECRET` | unset | Google OAuth 2.0 client secret |
+| `GOOGLE_REDIRECT_URI` | unset | Backend callback URL (e.g., `http://localhost:8000/api/v1/auth/google/callback`) |
+| `GOOGLE_FRONTEND_CALLBACK_URL` | unset | Frontend callback URL (e.g., `http://localhost:5173/auth/google/callback`) |
+| `GOOGLE_OAUTH_TIMEOUT_SECONDS` | `10.0` | HTTP timeout for token exchange and JWKS fetch |
+
+### Email / SMTP (Optional — disabled by default)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `EMAIL_ENABLED` | `false` | Enables outbound SMTP email dispatch |
+| `SMTP_HOST` | `localhost` | SMTP server host |
+| `SMTP_PORT` | `1025` | SMTP server port |
+| `SMTP_SECURITY` | `none` | `none`, `starttls`, or `ssl` (must be `starttls`/`ssl` in prod or remote auth) |
+| `SMTP_USERNAME` | unset | SMTP username (must pair with `SMTP_PASSWORD`) |
+| `SMTP_PASSWORD` | unset | SMTP password |
+| `SMTP_TIMEOUT_SECONDS` | `10.0` | SMTP connection timeout |
+| `EMAIL_FROM_ADDRESS` | `no-reply@eventora.example.com` | Sender email address |
+| `EMAIL_FROM_NAME` | `Eventora` | Sender display name |
+
+### Security, CORS, Proxy & Rate Limits
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CORS_ORIGINS` | empty (disabled) | Comma-separated explicit `http(s)://` origins (no `*`; HTTPS required in prod) |
+| `ALLOWED_HOSTS` | empty (any) | Comma-separated allowed Host headers (required in prod; no wildcards) |
+| `TRUSTED_PROXY_IPS` | empty (trust none) | Explicit proxy IPs/CIDRs allowed to supply `X-Forwarded-For` |
+| `RATE_LIMIT_ENABLED` | `true` | Toggle sliding-window rate limiting |
+| `RATE_LIMIT_LOGIN` | `5/60` | Login attempts per IP + email hash (`requests/seconds`) |
+| `RATE_LIMIT_LOGIN_IP` | `20/60` | Login attempts per IP |
+| `RATE_LIMIT_REGISTER` | `5/3600` | Registration attempts per IP |
+| `RATE_LIMIT_TOKEN` | `30/60` | Refresh/logout requests per IP |
+| `RATE_LIMIT_OAUTH_START` | `20/60` | Google OAuth start per IP |
+| `RATE_LIMIT_OAUTH_CALLBACK` | `20/60` | Google OAuth callback per IP |
+| `RATE_LIMIT_OAUTH_EXCHANGE` | `20/60` | Google OAuth exchange per IP |
+| `RATE_LIMIT_OAUTH_LINK` | `10/60` | Google account link start per user |
+| `RATE_LIMIT_BOOKING` | `10/60` | Booking creation per user |
+| `RATE_LIMIT_PAYMENT` | `10/60` | Payment order creation per user |
+| `RATE_LIMIT_SCAN` | `120/60` | Validate/check-in scans per staff user |
+| `RATE_LIMIT_WEBHOOK_INVALID` | `30/60` | Invalid-signature webhook attempts per client host |
+
+### Frontend Environment Variables (`frontend/.env.example`)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `VITE_API_BASE_URL` | empty | Leave empty locally (uses Vite proxy). Set to deployed API origin with no trailing slash for production builds. |
+| `VITE_PROXY_TARGET` | `http://127.0.0.1:8000` | Optional override for Vite dev/preview proxy target (`vite.config.ts`) |
+
+---
+
+## Database Migrations
+
+Migrations are managed by Alembic (`alembic.ini` and `migrations/env.py`), reading the database URL directly from `Settings.database_url` (no hardcoded URL in `alembic.ini`). The repository currently contains 14 migration files under `migrations/versions/`.
+
+```powershell
+# Apply all pending migrations
+alembic upgrade head
+
+# Check current applied revision
+alembic current
+
+# View migration history
+alembic history
+
+# Generate SQL without connecting to PostgreSQL
+alembic upgrade head --sql
+
+# Roll back one migration
+alembic downgrade -1
+
+# Generate a new migration after model changes
+alembic revision --autogenerate -m "describe change"
+```
+
+---
+
+## Running the Backend
+
+From the repository root with `.venv` activated:
+
+```powershell
+# Development server with auto-reload
+uvicorn app.main:app --reload
+```
+
+The API listens on `http://127.0.0.1:8000`. Verify health at `http://127.0.0.1:8000/health` and database readiness at `http://127.0.0.1:8000/health/ready`.
+
+### Optional Celery Worker & Beat (Windows)
+
+Requires Redis running and configured in `.env`:
+
+```powershell
+# Terminal 1: Celery worker (--pool=solo is required on Windows)
+celery -A app.tasks.celery_app worker --pool=solo --loglevel=info
+
+# Terminal 2: Celery Beat scheduler (run only ONE instance)
+celery -A app.tasks.celery_app beat --loglevel=info
+```
+
+Scheduled tasks defined in `app/tasks/celery_app.py`:
+
+| Task Name | Interval | Purpose |
+|---|---|---|
+| `email.dispatch_outbox` | 10s | Dispatch due SMTP notifications |
+| `system.heartbeat` | 60s | Record worker heartbeat key in Redis |
+| `cleanup.expire_holds` | 60s | Release expired pending booking holds |
+| `reminders.queue_due` | 300s | Queue upcoming event reminders |
+| `cleanup.process_refunds` | 300s | Process pending Razorpay refunds |
+| `cleanup.complete_events` | 600s | Mark ended published events as `completed` |
+| `cleanup.purge_oauth_flows` | 3600s | Delete expired OAuth flow rows |
+| `cleanup.purge_sessions` | 86400s | Purge refresh sessions older than 30 days post-expiry |
+| `cleanup.purge_outbox` | 86400s | Purge finished outbox rows older than 90 days |
+
+### Operational Scripts (`scripts/`)
+
+Run from the repository root with `.venv` activated:
+- `python -m scripts.create_admin --email <email> --name "<name>"` — create or promote an admin user
+- `python -m scripts.expire_bookings` — release expired booking holds manually
+- `python -m scripts.process_refunds` — process pending refunds manually
+- `python -m scripts.check_inventory` — verify ticket inventory consistency
+- `python -m scripts.backfill_tickets` — backfill tickets if needed
+- `python -m scripts.check_razorpay` — test Razorpay connectivity
+- `python -m scripts.send_test_email` — test SMTP configuration
+- `python -m scripts.send_test_webhook` — send a local signed test webhook
+
+---
+
+## Running the Frontend
+
+```powershell
+cd frontend
+
+# Start Vite dev server (http://localhost:5173)
+# Automatically proxies /api/* and /health* to http://127.0.0.1:8000
+npm run dev
+
+# Type-check only
+npm run typecheck
+
+# Production build (outputs frontend/dist/ with injected CSP meta tag)
+npm run build
+
+# Preview production build locally (http://localhost:4173, serves HTTP CSP header)
+npm run preview
+```
+
+---
+
+## Running Tests
+
+### Backend Tests (Pytest)
+
+`tests/conftest.py` automatically overrides environment variables before importing `app`:
+- `POSTGRES_DB=eventora_test_db` (aborts if host is not `localhost` or `127.0.0.1`)
+- `ENVIRONMENT=testing`
+- `REDIS_DB=15` and `CELERY_REDIS_DB=14`
+- `EMAIL_ENABLED=false` and `RATE_LIMIT_ENABLED=false` (specific tests toggle rate limiting)
+- Dummy Razorpay test keys and QR signing key
+
+The repository contains 67 `test_*.py` modules under `tests/` covering auth, Google OIDC, RBAC, CORS, security hardening, events, banners, ticket types, booking concurrency & idempotency, payments, webhooks, refunds, QR/PDF tickets, check-in, analytics, reminders, outbox, Celery tasks, rate limiting, and Redis failover.
+
+Run from the repository root with `.venv` activated (ensure PostgreSQL `eventora_test_db` and Redis are running):
+
+```powershell
+# Run full suite
+pytest
+
+# Run a single module
+pytest tests/test_google_auth.py
+```
+
+### Frontend Verification
+
+`frontend/package.json` does not define a `test` script. Type-checking and build checks run via npm, and two Node built-in test suites exist under `frontend/tests/` (`b3-razorpay-csp.test.ts` and `b7-redirect.test.ts`). Note that `b3-razorpay-csp.test.ts` checks that `frontend/dist/index.html` exists after a build:
+
+```powershell
+cd frontend
+npm run typecheck
+npm run build
+node --test tests/b3-razorpay-csp.test.ts tests/b7-redirect.test.ts
+```
+
+---
+
+## Production Deployment Architecture
+
+Version 1.0.0 is designed for free-tier cloud deployment across four services:
+
+| Layer | Service | Role |
+|---|---|---|
+| Frontend | **Vercel** | Hosts static `frontend/dist/` SPA with SPA rewrite rules (`frontend/vercel.json`) |
+| Backend | **Render** | Runs the FastAPI ASGI service (`uvicorn app.main:app`) |
+| PostgreSQL | **Supabase** | Managed PostgreSQL primary database |
+| Redis | **Upstash** | Managed TLS Redis (`REDIS_SSL=true`) for rate limits and idempotency |
+
+```mermaid
+flowchart TB
+    Client["Users (Web / Mobile)"] --> Vercel["Vercel (React SPA)"]
+    Vercel -->|"HTTPS + VITE_API_BASE_URL"| Render["Render (FastAPI Backend)"]
+    Render -->|"PostgreSQL"| Supabase["Supabase (PostgreSQL)"]
+    Render -->|"rediss:// (REDIS_SSL=true)"| Upstash["Upstash (Redis)"]
+    Render -.->|"Optional"| Razorpay["Razorpay"]
+    Render -.->|"Optional"| Google["Google OIDC"]
+```
+
+### Free-Tier Considerations
+- **Cold starts / sleep:** Free web service tiers on Render may sleep after inactivity, adding latency on the first request.
+- **Ephemeral filesystem:** Uploaded event banners are currently stored on local disk (`uploads/event_banners/`). On platforms with ephemeral filesystems, locally uploaded banners do not persist across container restarts or redeploys; external HTTPS banner URLs remain unaffected.
+- **Background workers:** No Render blueprint (`render.yaml`) or separate Celery worker/beat deployment manifest is included in this repository. Without a continuously running Celery worker and Beat scheduler, periodic jobs (hold expiration sweeps, event completion, reminders, email outbox dispatch, and token/flow purging) will not run automatically. Pending refunds also execute via FastAPI `BackgroundTasks` on cancel/webhook/verify requests.
+- **Redis database indexing & TLS:** Upstash Redis requires `REDIS_SSL=true` (supported in `app/core/config.py` and `app/core/redis_client.py` with `ssl_cert_reqs=required` for Celery broker URLs). Confirm database index support (`REDIS_DB=0`, `CELERY_REDIS_DB`) with your Redis provider plan.
+
+---
+
+## Deployment Configuration
+
+### Frontend (Vercel)
+- `frontend/vercel.json` configures a catch-all rewrite so deep links (`/events/:id`, `/auth/google/callback`, `/admin/*`, etc.) resolve to `/`.
+- Set build environment variable:
+  - `VITE_API_BASE_URL` = your deployed Render API origin (HTTPS, no trailing slash).
+- Production builds inject `<meta http-equiv="Content-Security-Policy">` via `vite.config.ts`. Because browsers ignore `frame-ancestors` in `<meta>` tags, configure the full CSP and security headers as HTTP response headers on the hosting layer if desired (see `frontend/README.md` for the exact policy string).
+
+### Backend (Render)
+Set the following production environment variables (using real generated/provider values in the Render dashboard, never committed to Git):
+- `ENVIRONMENT=production`
+- `DEBUG=false`
+- `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` (Supabase connection details)
+- `SECRET_KEY` and `QR_SIGNING_KEY` (distinct, 32+ random characters each)
+- `ALLOWED_HOSTS` (your Render service hostname, comma-separated if multiple)
+- `CORS_ORIGINS` (your Vercel HTTPS origin, no trailing slash, no `*`)
+- `REDIS_ENABLED=true`, `REDIS_SSL=true`, `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` (Upstash details)
+- Optional integrations as needed:
+  - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` (all three must be set together in production, or all unset)
+  - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `GOOGLE_FRONTEND_CALLBACK_URL` (all four together, HTTPS required)
+  - `EMAIL_ENABLED=true` with `SMTP_SECURITY=starttls` or `ssl` plus SMTP credentials
+
+Run `alembic upgrade head` against the target database before serving traffic.
+
+Proxy header configuration: configure proxy trust in one layer only — either run Uvicorn with `--no-proxy-headers` and set `TRUSTED_PROXY_IPS`, or use `--forwarded-allow-ips` with `TRUSTED_PROXY_IPS` left empty.
+
+---
+
+## Current Project Status — Version 1.0.0
+
+Implemented in the repository:
+- [x] FastAPI backend with layered architecture, request correlation IDs, structured logging, security headers, CORS, and trusted host enforcement
+- [x] PostgreSQL schema with 15 ORM models, constraints, partial unique indexes, and 14 Alembic migrations
+- [x] Email/password auth (Argon2id + denylist) and rotating refresh sessions with family reuse detection
+- [x] Optional Google OpenID Connect (PKCE S256, RS256 JWKS verification, browser-binding cookie, one-time exchange code, explicit linking)
+- [x] Role-based access control for `customer`, `organizer`, and `admin`
+- [x] Event approval lifecycle, banner URL/WebP upload, rescheduling, cancellation, and public search/filtering
+- [x] Concurrency-safe booking engine with row locking, hold windows, free confirmation, and Redis idempotency
+- [x] Razorpay order creation, verification, signed webhook handling, and atomic refund queuing
+- [x] HMAC-signed QR tickets, PNG/PDF generation, camera scanner UI, and atomic single-use check-in with audit logs
+- [x] Organizer and admin analytics APIs and Recharts dashboards
+- [x] Transactional email outbox, Jinja2 templates, and Celery task/beat definitions
+- [x] Redis sliding-window rate limiting with TLS support and in-memory circuit-breaker fallback
+- [x] React 19 + TypeScript + Vite + Tailwind CSS v4 frontend with Vercel SPA routing
+- [x] Backend pytest suite (67 modules) and frontend Node test suites (2 modules)
+
+---
+
+## Future Improvements
+
+The following items are planned or potential future work (not yet implemented):
+
+- **Persistent object storage for banners:** Move uploaded event banners from local disk (`uploads/event_banners/`) to cloud object storage so uploads persist across stateless/ephemeral deployments.
+- **Unicode font support & per-event timezones in PDFs:** Bundle a Unicode TTF font in ReportLab (currently replaces non-`cp1252` characters with `?`) and render event times using `event.timezone` instead of the hardcoded `Asia/Kolkata` display timezone in `app/services/ticket_pdf.py`.
+- **Hosted background worker runtime:** Deploy dedicated Celery worker and Beat instances (or an alternative scheduled runner) so periodic hold expiration, reminders, event completion, refunds, and email dispatch run continuously in production.
+- **CI/CD pipeline & frontend test script:** Add GitHub Actions workflows for automated backend/frontend checks and wire `node --test` into a `test` script in `frontend/package.json`.
+- **Configuration & metadata alignment:** Add `REDIS_SSL`, `TRUSTED_PROXY_IPS`, and the four `RATE_LIMIT_OAUTH_*` variables to `.env.example`, and align the FastAPI `version` field in `app/main.py` (`0.1.0`) with `1.0.0`.
+- **Deployment manifests:** Add infrastructure configuration (e.g., `Dockerfile` / `render.yaml`) and HTTP header configuration (`vercel.json` CSP/security headers) alongside the existing meta-tag CSP.
+- **Admin category deletion & password reset:** Add category deletion/archiving rules and self-service email verification / password reset flows if required.
+- **Licensing:** Add an explicit `LICENSE` file to define repository usage terms.
+
+---
+
+## Author
+
+**Manav Chauhan** (`@manavchauhan9003-max`)  
+Repository: [https://github.com/manavchauhan9003-max/Eventora](https://github.com/manavchauhan9003-max/Eventora)
