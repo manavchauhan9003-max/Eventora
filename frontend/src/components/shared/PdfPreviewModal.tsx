@@ -77,11 +77,11 @@ export function PdfPreviewModal({
       size="xl"
       footer={
         confirmingDownload ? (
-          <div className="flex w-full flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex w-full min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="min-w-0 text-xs font-medium text-[#161224] break-all">
               Download <span className="font-mono text-[#5B38F5]">{filename}</span> to your device?
             </p>
-            <div className="flex shrink-0 items-center justify-end gap-2">
+            <div className="flex w-full shrink-0 items-center justify-end gap-2 sm:w-auto">
               <Button variant="outline" size="sm" onClick={() => setConfirmingDownload(false)}>
                 Cancel
               </Button>
@@ -124,12 +124,38 @@ export function PdfPreviewModal({
             type="application/pdf"
             className="block h-[58dvh] w-full max-w-full sm:h-[64dvh]"
           >
-            <div className="flex h-full flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-[#D3CDE0] bg-[#FAF9FC] p-6 text-center text-sm text-[#5B546D]">
-              <p>Inline PDF preview isn&apos;t supported in this mobile browser.</p>
-              <Button disabled={!blob} onClick={() => setConfirmingDownload(true)}>
-                <Download className="h-4 w-4" />
-                Download {filename}
-              </Button>
+            <div className="flex h-full min-h-[50dvh] flex-col items-center justify-center gap-4 rounded-xl border border-dashed border-[#D3CDE0] bg-[#FAF9FC] p-5 text-center text-sm text-[#5B546D]">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F1ECFF]">
+                <ShieldCheck className="h-7 w-7 text-[#6D4AFF]" />
+              </div>
+
+              <div className="space-y-1">
+                <p className="font-semibold text-[#161224]">
+                  Your ticket PDF is ready
+                </p>
+                <p>
+                  This browser cannot display PDFs inline. Open your ticket in a PDF viewer or download it.
+                </p>
+              </div>
+
+              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+                <Button
+                  variant="outline"
+                  disabled={!blob}
+                  onClick={handleConfirmDownload}
+                >
+                  <Download className="h-4 w-4" />
+                  Save Ticket
+                </Button>
+
+                <Button
+                  disabled={!blob}
+                  onClick={() => setConfirmingDownload(true)}
+                >
+                  <Download className="h-4 w-4" />
+                  Download PDF
+                </Button>
+              </div>
             </div>
           </object>
         </div>
