@@ -1,4 +1,18 @@
-import { api } from './client';
+import { api, API_V1_BASE_URL } from './client';
+const API_ORIGIN = API_V1_BASE_URL.replace(/\/api\/v1\/?$/, '');
+
+export function resolveBannerUrl(url: string | null | undefined): string {
+  if (!url) return '';
+
+  // Keep external image URLs unchanged.
+  if (/^https?:\/\//i.test(url)) return url;
+
+  // In production, send relative banner paths to the backend.
+  // In local development, preserve the Vite proxy behavior.
+  if (!API_ORIGIN) return url;
+
+  return `${API_ORIGIN}${url.startsWith('/') ? '' : '/'}${url}`;
+}
 import type {
   CategoryRead,
   EventCreate,

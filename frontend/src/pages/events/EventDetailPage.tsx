@@ -14,7 +14,7 @@ import {
   ShieldCheck,
   Ticket,
 } from 'lucide-react';
-import { getEvent } from '@/api/events';
+import { getEvent, resolveBannerUrl } from '@/api/events';
 import { listPublicTicketTypes } from '@/api/ticketTypes';
 import { createBooking } from '@/api/bookings';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -158,7 +158,7 @@ export function EventDetailPage() {
               <div className="relative aspect-[16/9] w-full bg-[#F3F1F7]">
                 {event.banner_image_url && !bannerFailed ? (
                   <img
-                    src={event.banner_image_url}
+                    src={resolveBannerUrl(event.banner_image_url)}
                     alt={event.title}
                     className="h-full w-full object-cover"
                     onError={() => setBannerFailed(true)}

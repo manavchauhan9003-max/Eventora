@@ -12,6 +12,7 @@ import {
   getEvent,
   listCategories,
   updateEvent,
+  resolveBannerUrl,
   uploadEventBanner,
 } from '@/api/events';
 import { Button } from '@/components/ui/Button';
@@ -224,9 +225,9 @@ export function EventFormPage() {
   }
 
   const previewSrc =
-    bannerFilePreview ||
-    (bannerUrl && /^https?:\/\/.+/.test(bannerUrl) ? bannerUrl : null) ||
-    existingUploadedBanner;
+  bannerFilePreview ||
+  (bannerUrl && /^https?:\/\/.+/.test(bannerUrl) ? bannerUrl : null) ||
+  (existingUploadedBanner ? resolveBannerUrl(existingUploadedBanner) : null);
 
   return (
     <div className="max-w-3xl">

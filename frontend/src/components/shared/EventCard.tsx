@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { resolveBannerUrl } from '@/api/events';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, Calendar, MapPin, Sparkles } from 'lucide-react';
 import { cn, formatEventDate, formatEventTime } from '@/lib/format';
@@ -98,7 +99,7 @@ export function EventCard({
         {event.banner_image_url && !imgFailed ? (
           <>
             <img
-              src={event.banner_image_url}
+              src={resolveBannerUrl(event.banner_image_url)}
               alt={event.title}
               loading="lazy"
               className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"

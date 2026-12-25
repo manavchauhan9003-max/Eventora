@@ -10,6 +10,7 @@ import { EmptyState, ErrorBanner, PageHeader, Pagination, Skeleton } from '@/com
 import { cn, formatEventDate, formatEventTime } from '@/lib/format';
 import { getErrorMessage } from '@/lib/errors';
 import type { EventStatus } from '@/types/api';
+import { resolveBannerUrl } from '@/api/events';
 
 const STATUS_TABS: Array<{ label: string; value: EventStatus | 'all' }> = [
   { label: 'All', value: 'all' },
@@ -27,7 +28,7 @@ function EventThumb({ title, category, bannerUrl }: { title: string; category: s
     <div className="relative h-20 w-32 shrink-0 overflow-hidden rounded-xl border border-[#E6E2EE] bg-[#F3F1F7] hidden sm:block">
       {bannerUrl && !failed ? (
         <img
-          src={bannerUrl}
+          src={resolveBannerUrl(bannerUrl)}
           alt=""
           className="h-full w-full object-cover"
           onError={() => setFailed(true)}

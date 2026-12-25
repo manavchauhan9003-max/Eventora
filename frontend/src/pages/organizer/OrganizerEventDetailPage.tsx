@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { resolveBannerUrl } from '@/api/events';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -355,7 +356,7 @@ export function OrganizerEventDetailPage() {
             <div className="relative aspect-[16/7] w-full bg-[#F3F1F7] sm:aspect-[21/7]">
               {event.banner_image_url && !bannerFailed ? (
                 <img
-                  src={event.banner_image_url}
+                  src={resolveBannerUrl(event.banner_image_url)}
                   alt={`${event.title} banner`}
                   className="h-full w-full object-cover"
                   onError={() => setBannerFailed(true)}
