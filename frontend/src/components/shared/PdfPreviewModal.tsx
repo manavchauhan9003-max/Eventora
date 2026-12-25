@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Download, Loader2, ShieldCheck } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
@@ -6,15 +6,6 @@ import { Button } from '@/components/ui/Button';
 import { ErrorBanner } from '@/components/ui/Feedback';
 import { triggerBlobDownload } from '@/lib/format';
 import { getErrorMessage } from '@/lib/errors';
-
-import { Document, Page, pdfjs } from 'react-pdf';
-import 'react-pdf/dist/Page/AnnotationLayer.css';
-import 'react-pdf/dist/Page/TextLayer.css';
-
-pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.min.mjs',
-  import.meta.url,
-).toString();
 
 export function PdfPreviewModal({
   open,
@@ -30,26 +21,9 @@ export function PdfPreviewModal({
   loadPdf: () => Promise<Blob>;
 }) {
   const [blob, setBlob] = useState<Blob | null>(null);
-  const [pdfData, setPdfData] = useState<Uint8Array | null>(null);
-  const [numPages, setNumPages] = useState(0);
-  const [pageWidth, setPageWidth] = useState(560);
-  const previewContainerRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmingDownload, setConfirmingDownload] = useState(false);
-
-  useEffect(() => {
-    const container = previewContainerRef.current;
-    if (!container) return;
-
-    const observer = new ResizeObserver(([entry]) => {
-      setPageWidth(Math.max(200, Math.floor(entry.contentRect.width - 16)));
-    });
-
-    observer.observe(container);
-
-    return () => observer.disconnect();
-  }, [open, blob]);
 
   useEffect(() => {
     if (!open) {
@@ -62,18 +36,11 @@ export function PdfPreviewModal({
     setError(null);
     setBlob(null);
     setConfirmingDownload(false);
-    setPdfData(null);
-    setNumPages(0);
 
     loadPdf()
-      .then(async (pdfBlob) => {
-        if (!active) return;
-
-        const data = new Uint8Array(await pdfBlob.arrayBuffer());
-
+      .then((pdfBlob) => {
         if (!active) return;
         setBlob(pdfBlob);
-        setPdfData(data);
       })
       .catch((err) => {
         if (!active) return;
@@ -145,33 +112,23 @@ export function PdfPreviewModal({
       )}
       {error && <ErrorBanner message={error} />}
       {blob && !loading && (
-        <div className="w-full min-w-0 overflow-x-hidden rounded-xl border border-[#E6E2EE] bg-[#F3F1F7] p-2 sm:p-4">
-          <Document
-            file={pdfData}
-            onLoadSuccess={({ numPages: pages }) => setNumPages(pages)}
-            onLoadError={() => setError('Could not render the ticket PDF. Please try again.')}
-            loading={
-              <div className="flex min-h-[40dvh] items-center justify-center text-sm text-[#5B546D]">
-                Loading PDF pages...
-              </div>
-            }
-            className="flex flex-col items-center gap-4"
-          >
-            {Array.from({ length: numPages }, (_, index) => (
-              <div
-                key={`page-${index + 1}`}
-                className="w-full overflow-hidden rounded-lg bg-white shadow-sm"
-              >
-                <Page
-                  pageNumber={index + 1}
-                  width={pageWidth}
-                  renderTextLayer
-                  renderAnnotationLayer
-                  className="max-w-full"
-                />
-              </div>
-            ))}
-          </Document>
+        <div className="flex min-h-[45dvh] flex-col items-center justify-center gap-4 rounded-xl border border-[#E6E2EE] bg-[#FAF9FC] p-6 text-center">
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#F1ECFF]">
+            <ShieldCheck className="h-8 w-8 text-[#6D4AFF]" />
+          </div>
+
+          <div className="space-y-2">
+            <p className="font-semibold text-[#161224]">
+              Your ticket PDF is ready
+            </p>
+            <p className="text-sm text-[#5B546D]">
+              Your secure ticket has been generated successfully.
+              Use Download PDF below to save it to your device.
+            </p>
+            <p className="break-all font-mono text-xs text-[#847C99]">
+              {filename}
+            </p>
+          </div>
         </div>
       )}
     </Modal>
