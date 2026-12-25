@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Download, Loader2, ShieldCheck } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
@@ -6,6 +6,15 @@ import { Button } from '@/components/ui/Button';
 import { ErrorBanner } from '@/components/ui/Feedback';
 import { triggerBlobDownload } from '@/lib/format';
 import { getErrorMessage } from '@/lib/errors';
+
+import { Document, Page, pdfjs } from 'react-pdf';
+import 'react-pdf/dist/Page/AnnotationLayer.css';
+import 'react-pdf/dist/Page/TextLayer.css';
+
+pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+  'pdfjs-dist/build/pdf.worker.min.mjs',
+  import.meta.url,
+).toString();
 
 export function PdfPreviewModal({
   open,
@@ -22,9 +31,25 @@ export function PdfPreviewModal({
 }) {
   const [blob, setBlob] = useState<Blob | null>(null);
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [numPages, setNumPages] = useState(0);
+  const [pageWidth, setPageWidth] = useState(560);
+  const previewContainerRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmingDownload, setConfirmingDownload] = useState(false);
+
+  useEffect(() => {
+    const container = previewContainerRef.current;
+    if (!container) return;
+
+    const observer = new ResizeObserver(([entry]) => {
+      setPageWidth(Math.max(200, Math.floor(entry.contentRect.width - 16)));
+    });
+
+    observer.observe(container);
+
+    return () => observer.disconnect();
+  }, [open, blob]);
 
   useEffect(() => {
     if (!open) {
@@ -117,47 +142,34 @@ export function PdfPreviewModal({
         </div>
       )}
       {error && <ErrorBanner message={error} />}
-      {objectUrl && !loading && (
-        <div className="w-full max-w-full overflow-hidden rounded-xl border border-[#E6E2EE] bg-[#F3F1F7]">
-          <object
-            data={objectUrl}
-            type="application/pdf"
-            className="block h-[58dvh] w-full max-w-full sm:h-[64dvh]"
+      {blob && !loading && (
+        <div className="w-full min-w-0 overflow-x-hidden rounded-xl border border-[#E6E2EE] bg-[#F3F1F7] p-2 sm:p-4">
+          <Document
+            file={objectUrl}
+            onLoadSuccess={({ numPages: pages }) => setNumPages(pages)}
+            onLoadError={() => setError('Could not render the ticket PDF. Please try again.')}
+            loading={
+              <div className="flex min-h-[40dvh] items-center justify-center text-sm text-[#5B546D]">
+                Loading PDF pages...
+              </div>
+            }
+            className="flex flex-col items-center gap-4"
           >
-            <div className="flex h-full min-h-[50dvh] flex-col items-center justify-center gap-4 rounded-xl border border-dashed border-[#D3CDE0] bg-[#FAF9FC] p-5 text-center text-sm text-[#5B546D]">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F1ECFF]">
-                <ShieldCheck className="h-7 w-7 text-[#6D4AFF]" />
+            {Array.from({ length: numPages }, (_, index) => (
+              <div
+                key={`page-${index + 1}`}
+                className="w-full overflow-hidden rounded-lg bg-white shadow-sm"
+              >
+                <Page
+                  pageNumber={index + 1}
+                  width={pageWidth}
+                  renderTextLayer
+                  renderAnnotationLayer
+                  className="max-w-full"
+                />
               </div>
-
-              <div className="space-y-1">
-                <p className="font-semibold text-[#161224]">
-                  Your ticket PDF is ready
-                </p>
-                <p>
-                  This browser cannot display PDFs inline. Open your ticket in a PDF viewer or download it.
-                </p>
-              </div>
-
-              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-                <Button
-                  variant="outline"
-                  disabled={!blob}
-                  onClick={handleConfirmDownload}
-                >
-                  <Download className="h-4 w-4" />
-                  Save Ticket
-                </Button>
-
-                <Button
-                  disabled={!blob}
-                  onClick={() => setConfirmingDownload(true)}
-                >
-                  <Download className="h-4 w-4" />
-                  Download PDF
-                </Button>
-              </div>
-            </div>
-          </object>
+            ))}
+          </Document>
         </div>
       )}
     </Modal>
