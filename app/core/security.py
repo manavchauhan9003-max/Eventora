@@ -162,3 +162,12 @@ def hash_refresh_token(raw_token: str) -> str:
     """SHA-256 hex digest. Fast hashing is fine: the input has 384 bits of entropy."""
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
+def generate_password_reset_token() -> tuple[str, str]:
+    """Return (raw_token, token_hash). Only the hash is stored."""
+    raw_token = secrets.token_urlsafe(48)
+    return raw_token, hash_password_reset_token(raw_token)
+
+
+def hash_password_reset_token(raw_token: str) -> str:
+    """SHA-256 hash of a high-entropy password reset token."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()

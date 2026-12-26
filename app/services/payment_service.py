@@ -11,7 +11,7 @@ from app.models.booking import Booking, BookingStatus
 from app.models.payment import Payment, PaymentStatus, Refund, RefundReason
 from app.models.user import User
 from app.repositories import payment_repository
-from app.services import booking_service, payment_gateway
+from app.services import booking_service, payment_gateway,notification_service
 from app.services.payment_gateway import (
     MIN_ORDER_PAISE,
     GatewayError,
@@ -240,6 +240,7 @@ def settle_captured_payment(
 
         if booking.status == BookingStatus.PENDING and booking.expires_at > now:
             booking_service.confirm_locked(booking, ticket_types, now)
+            notification_service.notify_booking_confirmed(db, booking)
             payment_repository.cancel_other_live(db, booking.id, payment.id)
             kind = SettleKind.CONFIRMED
         else:

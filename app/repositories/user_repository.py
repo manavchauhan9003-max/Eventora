@@ -1,4 +1,4 @@
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.user import User, UserRole
@@ -44,3 +44,20 @@ def list_users(
         )
     )
     return rows, total
+
+def set_password_if_unset(
+    db: Session,
+    user_id: int,
+    hashed_password: str,
+) -> bool:
+    """Set a password only if the user does not already have one."""
+    result = db.execute(
+        update(User)
+        .where(
+            User.id == user_id,
+            User.hashed_password.is_(None),
+        )
+        .values(hashed_password=hashed_password)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1

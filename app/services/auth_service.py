@@ -1,6 +1,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
-
+import html
+import urllib.parse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -12,13 +13,18 @@ from app.core.security import (
     hash_password,
     hash_refresh_token,
     verify_password,
+    generate_password_reset_token,
+    hash_password_reset_token,
 )
 from app.models.refresh_session import RefreshSession
 from app.models.user import User, UserRole
-from app.repositories import refresh_session_repository, user_repository
+from app.repositories import refresh_session_repository, user_repository,password_reset_repository
 from app.schemas.auth import RegisterRequest, TokenResponse
 from app.utils.email import normalize_email
 from app.services import notification_service
+from app.models.password_reset_token import PasswordResetToken
+from app.services import email_provider
+from app.services.email_provider import OutgoingEmail
 
 # Verified against when the email is unknown, so both failure paths cost the same time.
 _DUMMY_HASH = hash_password("dummy-password-for-timing-only-1")
@@ -38,6 +44,12 @@ class InactiveUserError(Exception):
 
 class InvalidRefreshTokenError(Exception):
     """Unknown, expired, revoked or reused refresh token (deliberately indistinguishable)."""
+
+class PasswordAlreadySetError(Exception):
+    """Raised when a user already has a password."""
+
+class InvalidPasswordResetTokenError(Exception):
+    """Unknown, expired or already-used password reset token."""
 
 
 def register_user(db: Session, data: RegisterRequest) -> User:
@@ -153,3 +165,122 @@ def logout(db: Session, raw_token: str) -> None:
     if session is not None and session.revoked_at is None:
         session.revoked_at = datetime.now(UTC)
         db.commit()
+
+def set_password(db: Session, user_id: int, password: str) -> None:
+    """Set an initial password for an account that does not have one."""
+    hashed_password = hash_password(password)
+
+    updated = user_repository.set_password_if_unset(
+        db,
+        user_id,
+        hashed_password,
+    )
+
+    if not updated:
+        db.rollback()
+        raise PasswordAlreadySetError
+
+    db.commit()
+
+def request_password_reset(db: Session, email: str) -> None:
+    """Request a reset email without revealing whether an account exists."""
+    settings = get_settings()
+
+    if not settings.email_enabled:
+        return
+
+    user = user_repository.get_by_email(db, normalize_email(email))
+
+    if user is None or not user.is_active:
+        return
+
+    now = datetime.now(UTC)
+    raw_token, token_hash = generate_password_reset_token()
+
+    password_reset_repository.invalidate_active_for_user(
+        db, user.id, now
+    )
+
+    password_reset_repository.add(
+        db,
+        PasswordResetToken(
+            user_id=user.id,
+            token_hash=token_hash,
+            expires_at=now + timedelta(minutes=30),
+        ),
+    )
+    db.commit()
+
+    reset_url = (
+        f"{settings.frontend_base_url.rstrip('/')}/reset-password?"
+        f"{urllib.parse.urlencode({'token': raw_token})}"
+    )
+
+    safe_name = html.escape(user.full_name)
+    safe_url = html.escape(reset_url, quote=True)
+
+    message = OutgoingEmail(
+        to_address=user.email,
+        to_name=user.full_name,
+        subject="Reset your Eventora password",
+        text_body=(
+            f"Hello {user.full_name},\n\n"
+            f"Use this link to reset your Eventora password:\n{reset_url}\n\n"
+            "This link expires in 30 minutes and can only be used once.\n"
+            "If you did not request this, you can ignore this email."
+        ),
+        html_body=(
+            f"<p>Hello {safe_name},</p>"
+            "<p>We received a request to reset your Eventora password.</p>"
+            f'<p><a href="{safe_url}">Reset your password</a></p>'
+            "<p>This link expires in 30 minutes and can only be used once.</p>"
+            "<p>If you did not request this, you can ignore this email.</p>"
+        ),
+    )
+
+    try:
+        provider = email_provider.get_email_provider()
+        provider.send(message)
+    except email_provider.EmailError:
+        password_reset_repository.invalidate_active_for_user(
+            db, user.id, datetime.now(UTC)
+        )
+        db.commit()
+
+
+def reset_password(
+    db: Session,
+    raw_token: str,
+    password: str,
+) -> None:
+    """Reset a password using a valid, unused, unexpired token."""
+    now = datetime.now(UTC)
+
+    token = password_reset_repository.get_by_hash_for_update(
+        db,
+        hash_password_reset_token(raw_token),
+    )
+
+    if token is None or token.used_at is not None or token.expires_at <= now:
+        db.rollback()
+        raise InvalidPasswordResetTokenError
+
+    user = user_repository.get_by_id(db, token.user_id)
+
+    if user is None or not user.is_active:
+        db.rollback()
+        raise InvalidPasswordResetTokenError
+
+    user.hashed_password = hash_password(password)
+
+    password_reset_repository.mark_used(token, now)
+
+    password_reset_repository.invalidate_active_for_user(
+        db, user.id, now
+    )
+
+    refresh_session_repository.revoke_all_for_user(
+        db, user.id, now
+    )
+
+    db.commit()

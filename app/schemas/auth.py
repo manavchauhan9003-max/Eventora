@@ -45,3 +45,44 @@ class RefreshRequest(BaseModel):
 
     # Our tokens are 64 chars; the cap rejects junk before any work is done.
     refresh_token: str = Field(min_length=1, max_length=200)
+
+class SetPasswordRequest(BaseModel):
+    """Set an initial password for an authenticated OAuth-only account."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    password: str
+
+    @field_validator("password")
+    @classmethod
+    def _check_password(cls, value: str) -> str:
+        validate_password_strength(value)
+        return value
+
+
+class ForgotPasswordRequest(BaseModel):
+    """Request a password reset email."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _normalize_email(cls, value: object) -> object:
+        return normalize_email(value) if isinstance(value, str) else value
+
+
+class ResetPasswordRequest(BaseModel):
+    """Set a new password using a password reset token."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    token: str = Field(min_length=1, max_length=200)
+    password: str
+
+    @field_validator("password")
+    @classmethod
+    def _check_password(cls, value: str) -> str:
+        validate_password_strength(value)
+        return value

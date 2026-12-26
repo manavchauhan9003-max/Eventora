@@ -5,11 +5,14 @@ import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { PageLoader } from '@/components/ui/Feedback';
 import { ProtectedRoute } from './ProtectedRoute';
 import { useAuth } from '@/features/auth/AuthContext';
+import { ForgotPasswordPage } from '@/pages/auth/ForgotPasswordPage';
+import { ResetPasswordPage } from '@/pages/auth/ResetPasswordPage';
 
 // Keep public entry pages eager for instant first paint; lazy-load heavy dashboards & scanner.
 import { LoginPage } from '@/pages/auth/LoginPage';
 import { RegisterPage } from '@/pages/auth/RegisterPage';
 import { GoogleCallbackPage } from '@/pages/auth/GoogleCallbackPage';
+import { SetPasswordPage } from '@/pages/auth/SetPasswordPage';
 import { EventsCatalogPage } from '@/pages/events/EventsCatalogPage';
 import { EventDetailPage } from '@/pages/events/EventDetailPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
@@ -89,7 +92,15 @@ function StaffDashboardShell() {
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
   { path: '/register', element: <RegisterPage /> },
+  { path: '/forgot-password', element: <ForgotPasswordPage /> },
+  { path: '/reset-password', element: <ResetPasswordPage /> },
   { path: '/auth/google/callback', element: <GoogleCallbackPage /> },
+
+  // Password setup is available only to authenticated users without a local password.
+  {
+    element: <ProtectedRoute />,
+    children: [{ path: '/set-password', element: <SetPasswordPage /> }],
+  },
 
   // Public + Customer routes
   {

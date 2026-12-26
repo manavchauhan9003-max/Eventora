@@ -27,8 +27,33 @@ def test_me_returns_the_profile_for_a_valid_token(client: TestClient, login, mak
     body = response.json()
     assert body["id"] == user.id
     assert body["email"] == "asha@example.com"
-    assert set(body) == {"id", "full_name", "email", "role", "is_active", "created_at"}
+    assert set(body) == {
+        "id",
+        "full_name",
+        "email",
+        "role",
+        "is_active",
+        "created_at",
+        "has_password",
+    }
+    assert body["has_password"] is True
 
+def test_me_reports_no_password_for_oauth_only_user(
+    client: TestClient, make_user
+) -> None:
+    user = make_user("google@example.com")
+
+    with SessionLocal() as db:
+        db_user = db.get(User, user.id)
+        assert db_user is not None
+        db_user.hashed_password = None
+        db.commit()
+
+    token = create_access_token(user.id, "customer")
+    response = client.get(ME, headers=bearer(token))
+
+    assert response.status_code == 200
+    assert response.json()["has_password"] is False
 
 def test_me_without_a_token_returns_401(client: TestClient) -> None:
     response = client.get(ME)

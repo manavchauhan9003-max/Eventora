@@ -17,6 +17,11 @@ class UserRead(BaseModel):
     is_active: bool
     created_at: datetime
 
+class AuthUserRead(UserRead):
+    """Authenticated profile with safe password-setup status."""
+
+    has_password: bool
+
 
 class RoleUpdate(BaseModel):
     """Body for an admin changing a user's role. Admin cannot be assigned here."""
