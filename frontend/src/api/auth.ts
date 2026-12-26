@@ -66,3 +66,23 @@ export async function logout(): Promise<void> {
     // Always leave local session cleared even if token was already expired/revoked
   }
 }
+
+export async function requestPasswordReset(
+  email: string,
+): Promise<{ message: string }> {
+  const { data } = await api.post<{ message: string }>('/auth/forgot-password', {
+    email,
+  });
+  return data;
+}
+
+export async function resetPassword(
+  token: string,
+  password: string,
+): Promise<{ message: string }> {
+  const { data } = await api.post<{ message: string }>('/auth/reset-password', {
+    token,
+    password,
+  });
+  return data;
+}

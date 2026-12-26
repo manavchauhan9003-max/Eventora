@@ -110,6 +110,7 @@ class Settings(BaseSettings):
 
     # Email (SMTP). Disabled by default, so nothing is sent until you opt in.
     email_enabled: bool = False
+    frontend_base_url: str = "http://localhost:5173"
     smtp_host: str = "localhost"
     smtp_port: int = Field(default=1025, ge=1, le=65535)
     smtp_security: Literal["none", "starttls", "ssl"] = "none"
@@ -145,6 +146,8 @@ class Settings(BaseSettings):
     rate_limit_payment: str = "10/60"  # per user
     rate_limit_scan: str = "120/60"  # per staff member
     rate_limit_webhook_invalid: str = "30/60"  # badly signed webhooks only
+    rate_limit_forgot_password: str = "5/3600"
+    rate_limit_reset_password: str = "10/3600"
 
     # Reverse-proxy IP addresses or CIDR networks allowed to supply X-Forwarded-For.
     # Empty (default) = trust NO forwarded headers at the app layer.
@@ -275,7 +278,8 @@ class Settings(BaseSettings):
         "rate_limit_oauth_start", "rate_limit_oauth_callback", "rate_limit_oauth_exchange",
         "rate_limit_oauth_link",
         "rate_limit_booking", "rate_limit_payment", "rate_limit_scan",
-        "rate_limit_webhook_invalid",
+        "rate_limit_webhook_invalid","rate_limit_forgot_password",
+        "rate_limit_reset_password",
     )
     @classmethod
     def _check_rate_limit(cls, value: str) -> str:

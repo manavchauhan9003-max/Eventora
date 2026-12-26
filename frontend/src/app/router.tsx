@@ -5,6 +5,8 @@ import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { PageLoader } from '@/components/ui/Feedback';
 import { ProtectedRoute } from './ProtectedRoute';
 import { useAuth } from '@/features/auth/AuthContext';
+import { ForgotPasswordPage } from '@/pages/auth/ForgotPasswordPage';
+import { ResetPasswordPage } from '@/pages/auth/ResetPasswordPage';
 
 // Keep public entry pages eager for instant first paint; lazy-load heavy dashboards & scanner.
 import { LoginPage } from '@/pages/auth/LoginPage';
@@ -90,6 +92,8 @@ function StaffDashboardShell() {
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
   { path: '/register', element: <RegisterPage /> },
+  { path: '/forgot-password', element: <ForgotPasswordPage /> },
+  { path: '/reset-password', element: <ResetPasswordPage /> },
   { path: '/auth/google/callback', element: <GoogleCallbackPage /> },
 
   // Password setup is available only to authenticated users without a local password.

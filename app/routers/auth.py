@@ -9,6 +9,8 @@ from app.schemas.auth import (
     RegisterRequest,
     SetPasswordRequest,
     TokenResponse,
+    ForgotPasswordRequest,
+    ResetPasswordRequest,
 )
 from app.schemas.user import AuthUserRead, UserRead
 from app.services import auth_service
@@ -107,3 +109,39 @@ def set_password(payload: SetPasswordRequest, db: DbSession, current_user: Curre
         )
 
     return {"message": "Password set successfully"}
+
+@router.post(
+    "/forgot-password",
+    status_code=status.HTTP_200_OK,
+    dependencies=[limit_by_ip("forgot_password")],
+)
+def forgot_password(payload: ForgotPasswordRequest, db: DbSession):
+    """Request a password reset without revealing whether the email exists."""
+    auth_service.request_password_reset(db, payload.email)
+
+    return {
+        "message": "If an account exists with this email, "
+        "you will receive password reset instructions."
+    }
+
+
+@router.post(
+    "/reset-password",
+    status_code=status.HTTP_200_OK,
+    dependencies=[limit_by_ip("reset_password")],
+)
+def reset_password(payload: ResetPasswordRequest, db: DbSession):
+    """Reset a password using a valid reset token."""
+    try:
+        auth_service.reset_password(
+            db,
+            payload.token,
+            payload.password,
+        )
+    except auth_service.InvalidPasswordResetTokenError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired password reset link",
+        )
+
+    return {"message": "Password reset successfully. Please log in."}

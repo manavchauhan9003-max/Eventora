@@ -36,3 +36,14 @@ def revoke_family(db: Session, family_id: uuid.UUID, now: datetime) -> None:
 def delete_expired_before(db: Session, cutoff: datetime) -> int:
     """Remove sessions that expired long ago. The caller commits."""
     return db.execute(delete(RefreshSession).where(RefreshSession.expires_at < cutoff)).rowcount
+
+def revoke_all_for_user(db: Session, user_id: int, now: datetime) -> None:
+    """Revoke every active refresh session belonging to a user."""
+    db.execute(
+        update(RefreshSession)
+        .where(
+            RefreshSession.user_id == user_id,
+            RefreshSession.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
