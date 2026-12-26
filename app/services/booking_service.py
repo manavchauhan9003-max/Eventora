@@ -278,6 +278,7 @@ def confirm_booking(db: Session, booking_id: int) -> Booking:
             db.commit()
             raise HoldExpiredError
         _apply_transition(booking, BookingStatus.CONFIRMED, BookingActor.SYSTEM, now, ticket_types)
+        notification_service.notify_booking_confirmed(db, booking)
         db.commit()
     return booking
 
