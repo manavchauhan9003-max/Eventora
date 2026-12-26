@@ -4,13 +4,18 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 
 from app.database.session import DbSession
-from app.schemas.auth import RefreshRequest, RegisterRequest, TokenResponse
-from app.schemas.user import UserRead
+from app.schemas.auth import (
+    RefreshRequest,
+    RegisterRequest,
+    SetPasswordRequest,
+    TokenResponse,
+)
+from app.schemas.user import AuthUserRead, UserRead
 from app.services import auth_service
 
 from app.dependencies.auth import CurrentUser
 
-from app.dependencies.rate_limit import limit_by_ip, limit_login
+from app.dependencies.rate_limit import limit_by_ip, limit_by_user, limit_login
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -81,7 +86,24 @@ def logout(payload: RefreshRequest, db: DbSession) -> None:
     """Revoke the given refresh token. Always 204, even for unknown tokens."""
     auth_service.logout(db, payload.refresh_token)
 
-@router.get("/me", response_model=UserRead)
+@router.get("/me", response_model=AuthUserRead)
 def read_current_user(current_user: CurrentUser):
     """Return the authenticated user's profile."""
     return current_user
+
+@router.post(
+    "/set-password",
+    status_code=status.HTTP_200_OK,
+    dependencies=[limit_by_user("set_password")],
+)
+def set_password(payload: SetPasswordRequest, db: DbSession, current_user: CurrentUser):
+    """Set an initial password for an authenticated OAuth-only account."""
+    try:
+        auth_service.set_password(db, current_user.id, payload.password)
+    except auth_service.PasswordAlreadySetError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Password already set",
+        )
+
+    return {"message": "Password set successfully"}

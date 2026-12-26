@@ -39,6 +39,9 @@ class InactiveUserError(Exception):
 class InvalidRefreshTokenError(Exception):
     """Unknown, expired, revoked or reused refresh token (deliberately indistinguishable)."""
 
+class PasswordAlreadySetError(Exception):
+    """Raised when a user already has a password."""
+
 
 def register_user(db: Session, data: RegisterRequest) -> User:
     if user_repository.get_by_email(db, data.email) is not None:
@@ -153,3 +156,19 @@ def logout(db: Session, raw_token: str) -> None:
     if session is not None and session.revoked_at is None:
         session.revoked_at = datetime.now(UTC)
         db.commit()
+
+def set_password(db: Session, user_id: int, password: str) -> None:
+    """Set an initial password for an account that does not have one."""
+    hashed_password = hash_password(password)
+
+    updated = user_repository.set_password_if_unset(
+        db,
+        user_id,
+        hashed_password,
+    )
+
+    if not updated:
+        db.rollback()
+        raise PasswordAlreadySetError
+
+    db.commit()

@@ -6,7 +6,12 @@ import {
   getStoredRefreshToken,
   storeTokensIfCurrent,
 } from './client';
-import type { RegisterRequest, TokenResponse, UserRead } from '@/types/api';
+import type {
+  AuthUserRead,
+  RegisterRequest,
+  TokenResponse,
+  UserRead,
+} from '@/types/api';
 
 export async function register(payload: RegisterRequest): Promise<UserRead> {
   const { data } = await api.post<UserRead>('/auth/register', payload);
@@ -36,8 +41,16 @@ export async function exchangeGoogleCode(code: string): Promise<TokenResponse | 
   return storeTokensIfCurrent(data, attemptEpoch) ? data : null;
 }
 
-export async function fetchMe(): Promise<UserRead> {
-  const { data } = await api.get<UserRead>('/auth/me');
+export async function fetchMe(): Promise<AuthUserRead> {
+  const { data } = await api.get<AuthUserRead>('/auth/me');
+  return data;
+}
+export async function setPassword(
+  password: string,
+): Promise<{ message: string }> {
+  const { data } = await api.post<{ message: string }>('/auth/set-password', {
+    password,
+  });
   return data;
 }
 

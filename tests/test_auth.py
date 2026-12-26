@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 
-from app.core.security import decode_access_token, hash_refresh_token
+from app.core.security import decode_access_token, hash_refresh_token,create_access_token
 from app.database.session import SessionLocal
 from app.models.refresh_session import RefreshSession
 from app.models.user import User
@@ -29,6 +29,13 @@ def logout(client: TestClient, token: str):
 
 def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+def set_password(client: TestClient, token: str, password: str, **extra):
+    return client.post(
+        f"{API}/set-password",
+        headers=bearer(token),
+        json={"password": password, **extra},
+    )
 
 
 def count_users() -> int:
@@ -288,6 +295,102 @@ def test_refresh_validates_the_request_body(client: TestClient, body: dict) -> N
 
     assert response.status_code == 422
     assert all("input" not in error for error in response.json()["detail"])
+
+# ------------------------------------------------------------- set password
+
+def test_oauth_user_can_set_initial_password(client: TestClient, make_user, login) -> None:
+    user = make_user("google@example.com")
+
+    with SessionLocal() as db:
+        db_user = db.get(User, user.id)
+        db_user.hashed_password = None
+        db.commit()
+
+    from app.core.security import create_access_token
+    access_token = create_access_token(user.id, "customer")
+
+    response = set_password(client, access_token, PASSWORD)
+
+    assert response.status_code == 200
+    assert response.json() == {"message": "Password set successfully"}
+
+    with SessionLocal() as db:
+        updated_user = db.get(User, user.id)
+        assert updated_user.hashed_password.startswith("$argon2id$")
+        assert PASSWORD not in updated_user.hashed_password
+
+    assert login("google@example.com").status_code == 200
+
+
+def test_set_password_rejects_existing_password(
+    client: TestClient, make_user, login
+) -> None:
+    make_user("asha@example.com")
+    token = login("asha@example.com").json()["access_token"]
+
+    response = set_password(client, token, "NewPassword99")
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Password already set"}
+    assert login("asha@example.com").status_code == 200
+    assert login("asha@example.com", "NewPassword99").status_code == 401
+
+
+def test_set_password_requires_authentication(client: TestClient) -> None:
+    response = client.post(
+        f"{API}/set-password",
+        json={"password": PASSWORD},
+    )
+
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize(
+    "password",
+    ["short1", "nodigitshere", "12345678", "Password123"],
+)
+def test_set_password_rejects_weak_password(
+    client: TestClient, make_user, password: str
+) -> None:
+    user = make_user("google@example.com")
+
+    with SessionLocal() as db:
+        db_user = db.get(User, user.id)
+        db_user.hashed_password = None
+        db.commit()
+
+    from app.core.security import create_access_token
+    token = create_access_token(user.id, "customer")
+
+    response = set_password(client, token, password)
+
+    assert response.status_code == 422
+
+    with SessionLocal() as db:
+        assert db.get(User, user.id).hashed_password is None
+
+
+def test_set_password_rejects_extra_fields(
+    client: TestClient, make_user
+) -> None:
+    user = make_user("google@example.com")
+
+    with SessionLocal() as db:
+        db_user = db.get(User, user.id)
+        db_user.hashed_password = None
+        db.commit()
+
+    from app.core.security import create_access_token
+    token = create_access_token(user.id, "customer")
+
+    response = set_password(
+        client,
+        token,
+        PASSWORD,
+        role="admin",
+    )
+
+    assert response.status_code == 422
 
 
 # ------------------------------------------------------------------- logout

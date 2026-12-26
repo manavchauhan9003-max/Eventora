@@ -36,6 +36,7 @@ function getOAuthErrorMessage(code: string | null): string {
   if (code && code in OAUTH_ERROR_MESSAGES) {
     return OAUTH_ERROR_MESSAGES[code];
   }
+
   return 'Unable to complete Google sign-in. Please try again.';
 }
 
@@ -49,6 +50,7 @@ export function GoogleCallbackPage() {
 
   // Capture query params once so stripping browser history does not drop them on StrictMode remount.
   const initialParamsRef = useRef<{ code: string | null; error: string | null } | null>(null);
+
   if (initialParamsRef.current === null) {
     initialParamsRef.current = {
       code: searchParams.get('code'),
@@ -75,17 +77,32 @@ export function GoogleCallbackPage() {
     }
 
     let active = true;
+
     loginWithGoogleCode(code)
       .then((authenticatedUser) => {
         if (!active) return;
+
         toast.success(`Welcome, ${authenticatedUser.full_name}!`);
+
+        if (!authenticatedUser.has_password) {
+          navigate('/set-password', {
+            replace: true,
+            state: {
+              from: resolvePostLoginRedirect(fromRef.current, authenticatedUser.role),
+            },
+          });
+          return;
+        }
+
         navigate(resolvePostLoginRedirect(fromRef.current, authenticatedUser.role), {
           replace: true,
         });
       })
       .catch((err) => {
         if (!active) return;
+
         const parsed = parseApiError(err);
+
         if (parsed.status === 403) {
           setErrorState({
             code: 'account_disabled',
@@ -126,7 +143,7 @@ export function GoogleCallbackPage() {
 
   return (
     <main className="ambient-lavender flex min-h-dvh items-center justify-center px-4 py-8 sm:px-6">
-      <div className="mx-auto w-full max-w-[460px] bento-card p-7 sm:p-9">
+      <div className="bento-card mx-auto w-full max-w-[460px] p-7 sm:p-9">
         <BrandLogo className="mb-7" />
 
         {errorState ? (
@@ -134,8 +151,11 @@ export function GoogleCallbackPage() {
             <h1 className="font-display text-2xl font-extrabold tracking-tight text-[#161224]">
               {errorHeading}
             </h1>
+
             <p className="mt-1.5 text-sm text-[#5B546D]">{errorSubtitle}</p>
+
             <ErrorBanner message={errorState.message} className="mt-5" />
+
             <div className="mt-6 space-y-3">
               {isNotRegistered ? (
                 <>
@@ -144,6 +164,7 @@ export function GoogleCallbackPage() {
                       Go to Register
                     </Button>
                   </Link>
+
                   <Link
                     to="/login"
                     replace
@@ -163,13 +184,19 @@ export function GoogleCallbackPage() {
             </div>
           </>
         ) : (
-          <div className="flex flex-col items-center py-6 text-center" role="status" aria-live="polite">
+          <div
+            className="flex flex-col items-center py-6 text-center"
+            role="status"
+            aria-live="polite"
+          >
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F1ECFF]">
               <Loader2 className="h-6 w-6 animate-spin text-[#6D4AFF]" />
             </div>
+
             <h1 className="mt-5 font-display text-xl font-bold tracking-tight text-[#161224]">
               Completing Google sign-in
             </h1>
+
             <p className="mt-1.5 text-sm text-[#5B546D]">
               Please wait while we verify your Eventora session...
             </p>

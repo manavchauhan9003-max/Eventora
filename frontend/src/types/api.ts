@@ -64,6 +64,10 @@ export interface UserRead {
   created_at: string;
 }
 
+export interface AuthUserRead extends UserRead {
+  has_password: boolean;
+}
+
 export interface RoleUpdate {
   role: Exclude<UserRole, 'admin'>;
 }

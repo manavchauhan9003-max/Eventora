@@ -10,6 +10,7 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { LoginPage } from '@/pages/auth/LoginPage';
 import { RegisterPage } from '@/pages/auth/RegisterPage';
 import { GoogleCallbackPage } from '@/pages/auth/GoogleCallbackPage';
+import { SetPasswordPage } from '@/pages/auth/SetPasswordPage';
 import { EventsCatalogPage } from '@/pages/events/EventsCatalogPage';
 import { EventDetailPage } from '@/pages/events/EventDetailPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
@@ -90,6 +91,12 @@ export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
   { path: '/register', element: <RegisterPage /> },
   { path: '/auth/google/callback', element: <GoogleCallbackPage /> },
+
+  // Password setup is available only to authenticated users without a local password.
+  {
+    element: <ProtectedRoute />,
+    children: [{ path: '/set-password', element: <SetPasswordPage /> }],
+  },
 
   // Public + Customer routes
   {

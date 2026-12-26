@@ -46,7 +46,10 @@ class User(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
-
+    @property
+    def has_password(self) -> bool:
+        """Whether the user has a locally configured password."""
+        return self.hashed_password is not None
     def __repr__(self) -> str:
         # Deliberately excludes hashed_password.
         return f"<User id={self.id} email={self.email!r} role={self.role}>"

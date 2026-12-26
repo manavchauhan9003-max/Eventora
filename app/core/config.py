@@ -135,6 +135,7 @@ class Settings(BaseSettings):
     rate_limit_login: str = "5/60"  # per address and email
     rate_limit_login_ip: str = "20/60"
     rate_limit_register: str = "5/3600"
+    rate_limit_set_password: str = "5/3600"  # per user
     rate_limit_token: str = "30/60"  # refresh and logout (per IP)
     rate_limit_oauth_start: str = "20/60"  # Google OAuth start (per IP)
     rate_limit_oauth_callback: str = "20/60"  # Google OAuth callback (per IP)
@@ -270,7 +271,7 @@ class Settings(BaseSettings):
         return self
 
     @field_validator(
-        "rate_limit_login", "rate_limit_login_ip", "rate_limit_register", "rate_limit_token",
+        "rate_limit_login", "rate_limit_login_ip", "rate_limit_register","rate_limit_set_password", "rate_limit_token",
         "rate_limit_oauth_start", "rate_limit_oauth_callback", "rate_limit_oauth_exchange",
         "rate_limit_oauth_link",
         "rate_limit_booking", "rate_limit_payment", "rate_limit_scan",
