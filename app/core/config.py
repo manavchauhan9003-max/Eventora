@@ -110,14 +110,22 @@ class Settings(BaseSettings):
     payment_window_minutes: int = Field(default=15, ge=1, le=120)
 
     # Email (SMTP). Disabled by default, so nothing is sent until you opt in.
+    # Email
     email_enabled: bool = False
+    email_provider: Literal["smtp", "brevo"] = "smtp"
     frontend_base_url: str = "http://localhost:5173"
+
+    # SMTP
     smtp_host: str = "localhost"
     smtp_port: int = Field(default=1025, ge=1, le=65535)
     smtp_security: Literal["none", "starttls", "ssl"] = "none"
     smtp_username: str | None = None
     smtp_password: SecretStr | None = None
     smtp_timeout_seconds: float = Field(default=10.0, ge=1, le=60)
+
+    # Brevo
+    brevo_api_key: SecretStr | None = None
+
     email_from_address: EmailStr = "no-reply@eventora.example.com"
     email_from_name: str = "Eventora"
 
