@@ -102,6 +102,7 @@ class Settings(BaseSettings):
     reminder_offsets_hours: str = "24"
 
     # Razorpay (optional; the payment endpoints answer 503 until configured)
+    razorpay_mode: Literal["test", "live"] | None = None
     razorpay_key_id: str | None = None
     razorpay_key_secret: SecretStr | None = None
     razorpay_webhook_secret: SecretStr | None = None
@@ -234,6 +235,7 @@ class Settings(BaseSettings):
         key_id = self.razorpay_key_id
         key_secret = self.razorpay_key_secret
         webhook_secret = self.razorpay_webhook_secret
+
         if self.environment == "production":
             values = (key_id, key_secret, webhook_secret)
             if any(v is not None for v in values) and not all(v is not None for v in values):
@@ -243,12 +245,19 @@ class Settings(BaseSettings):
                 )
         elif (key_id is None) != (key_secret is None):
             raise ValueError("RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must be set together")
+
         if key_id is not None:
-            expected = "rzp_live_" if self.environment == "production" else "rzp_test_"
+            mode = self.razorpay_mode or (
+                "live" if self.environment == "production" else "test"
+            )
+            expected = "rzp_live_" if mode == "live" else "rzp_test_"
+
             if not key_id.startswith(expected):
                 raise ValueError(
-                    f"RAZORPAY_KEY_ID must start with '{expected}' when ENVIRONMENT={self.environment}"
+                    f"RAZORPAY_KEY_ID must start with '{expected}' "
+                    f"when RAZORPAY_MODE={mode}"
                 )
+
         return self
 
     @property

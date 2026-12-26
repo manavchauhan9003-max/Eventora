@@ -12,7 +12,7 @@ OPTIONAL_ENV_VARS = (
     "RAZORPAY_TIMEOUT_SECONDS", "PAYMENT_WINDOW_MINUTES","CORS_ORIGINS", "ALLOWED_HOSTS",
     "TRUSTED_PROXY_IPS",
     "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI",
-    "GOOGLE_FRONTEND_CALLBACK_URL", "GOOGLE_OAUTH_TIMEOUT_SECONDS",
+    "GOOGLE_FRONTEND_CALLBACK_URL", "GOOGLE_OAUTH_TIMEOUT_SECONDS","RAZORPAY_MODE",
 )
 VALID_SECRET = "k" * 40
 VALID_QR_KEY = "q" * 40
@@ -263,6 +263,35 @@ def test_production_accepts_complete_live_razorpay_settings() -> None:
     )
     assert settings.razorpay_enabled is True
 
+def test_production_accepts_complete_test_razorpay_settings() -> None:
+    settings = make_settings(
+        environment="production",
+        razorpay_mode="test",
+        allowed_hosts="api.example.com",
+        razorpay_key_id="rzp_test_abc",
+        razorpay_key_secret="key-secret-marker",
+        razorpay_webhook_secret="webhook-secret-marker",
+    )
+    assert settings.razorpay_enabled is True
+
+
+@pytest.mark.parametrize(
+    ("mode", "key_id"),
+    [
+        ("test", "rzp_live_abc"),
+        ("live", "rzp_test_abc"),
+    ],
+)
+def test_razorpay_mode_rejects_wrong_key_prefix(mode, key_id) -> None:
+    with pytest.raises(ValidationError):
+        make_settings(
+            environment="production",
+            razorpay_mode=mode,
+            allowed_hosts="api.example.com",
+            razorpay_key_id=key_id,
+            razorpay_key_secret="secret",
+            razorpay_webhook_secret="webhook",
+        )
 
 def test_razorpay_secrets_are_masked_and_never_in_error_text() -> None:
     settings = make_settings(
