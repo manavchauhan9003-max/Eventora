@@ -112,8 +112,11 @@ class Settings(BaseSettings):
     # Email (SMTP). Disabled by default, so nothing is sent until you opt in.
     # Email
     email_enabled: bool = False
-    email_provider: Literal["smtp", "brevo"] = "smtp"
+    email_provider: Literal["smtp", "brevo_api"] = "smtp"
     frontend_base_url: str = "http://localhost:5173"
+
+     # Send queued emails from the API process (for hosts without a Celery worker)
+    email_dispatch_in_api: bool = False
 
     # SMTP
     smtp_host: str = "localhost"
@@ -283,6 +286,10 @@ class Settings(BaseSettings):
     def _check_email_settings(self) -> "Settings":
         if (self.smtp_username is None) != (self.smtp_password is None):
             raise ValueError("SMTP_USERNAME and SMTP_PASSWORD must be set together")
+        if self.email_enabled and self.email_provider == "brevo_api":
+            if self.brevo_api_key is None or not self.brevo_api_key.get_secret_value().strip():
+                raise ValueError("BREVO_API_KEY is required when EMAIL_PROVIDER=brevo_api")
+            return self
         if not self.email_enabled or self.smtp_security != "none":
             return self
         local = self.smtp_host in {"localhost", "127.0.0.1"}
