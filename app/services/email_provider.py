@@ -4,6 +4,8 @@ To move to a hosted email API later, write another class with the same `send` me
 import logging
 import smtplib
 import ssl
+import base64
+import httpx
 from dataclasses import dataclass
 from email.headerregistry import Address
 from email.message import EmailMessage
@@ -138,11 +140,61 @@ class SmtpEmailProvider:
         except OSError:
             client.close()
 
+class BrevoApiEmailProvider:
+    """Sends through Brevo's HTTPS API (port 443), for hosts that block SMTP ports."""
+
+    URL = "https://api.brevo.com/v3/smtp/email"
+
+    def __init__(self, *, api_key: str, timeout: float, from_address: str, from_name: str) -> None:
+        self._api_key = api_key
+        self.timeout = timeout
+        self.from_address = from_address
+        self.from_name = from_name
+
+    def build_payload(self, email: OutgoingEmail) -> dict:
+        payload = {
+            "sender": {"email": self.from_address, "name": _one_line(self.from_name)},
+            "to": [{"email": email.to_address, "name": _one_line(email.to_name)}],
+            "subject": _one_line(email.subject),
+            "htmlContent": email.html_body,
+            "textContent": email.text_body,
+        }
+        if email.attachments:
+            payload["attachment"] = [
+                {"name": item.filename, "content": base64.b64encode(item.content).decode("ascii")}
+                for item in email.attachments
+            ]
+        return payload
+
+    def send(self, email: OutgoingEmail) -> None:
+        try:
+            response = httpx.post(
+                self.URL,
+                json=self.build_payload(email),
+                headers={"api-key": self._api_key},
+                timeout=self.timeout,
+            )
+        except httpx.HTTPError as exc:
+            raise TemporaryEmailError(f"Brevo request failed ({type(exc).__name__})") from None
+
+        if response.is_success:
+            return
+        # 400 means this message is invalid. Everything else (bad key, blocked IP,
+        # rate limit, outage) can be fixed or will pass, so the email is kept.
+        error = PermanentEmailError if response.status_code == 400 else TemporaryEmailError
+        raise error(f"Brevo refused the message (HTTP {response.status_code})")
 
 def get_email_provider() -> EmailProvider:
     settings = get_settings()
     if not settings.email_enabled:
         raise EmailNotConfiguredError("Email is disabled (EMAIL_ENABLED=false)")
+    if settings.email_provider == "brevo_api":
+        return BrevoApiEmailProvider(
+            api_key=settings.brevo_api_key.get_secret_value(),
+            timeout=settings.smtp_timeout_seconds,
+            from_address=settings.email_from_address,
+            from_name=settings.email_from_name,
+        )
     password = settings.smtp_password.get_secret_value() if settings.smtp_password else None
     return SmtpEmailProvider(
         host=settings.smtp_host,
