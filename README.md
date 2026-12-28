@@ -1,6 +1,6 @@
 # Eventora
 
-Eventora is a full-stack event booking and management platform for customers, event organizers, and platform administrators. It provides event discovery, approval-gated event publishing, concurrency-safe ticket reservations, Razorpay payment and refund processing, HMAC-signed QR ticket issuance and gate check-in, role-scoped analytics, optional Google OpenID Connect authentication, and an email notification outbox powered by Celery and Redis.
+Eventora is a full-stack event booking and management platform for customers, event organizers, and platform administrators. It provides event discovery, approval-gated event publishing, concurrency-safe ticket reservations, Razorpay payment and refund processing, HMAC-signed QR ticket issuance and gate check-in, role-scoped analytics, optional Google OpenID Connect authentication, and an email notification outbox delivered through SMTP or the Brevo HTTPS API.
 
 **Version:** 1.0.0
 
@@ -76,7 +76,7 @@ PostgreSQL is the system of record for inventory, bookings, payments, refunds, t
 - Live operational status panel reporting database reachability, Redis status, Celery worker heartbeat freshness, and email outbox counts (`pending`, `overdue`, `failed`, oldest pending age).
 
 ### Background Jobs and Notifications (Optional Runtime)
-- Transactional email outbox (`notification_outbox`): rows are inserted inside the same PostgreSQL transaction as business events and dispatched asynchronously via SMTP (Jinja2 HTML and plain-text templates).
+- Transactional email outbox (`notification_outbox`): rows are inserted inside the same PostgreSQL transaction as business events and dispatched asynchronously via SMTP or the Brevo API (Jinja2 HTML and plain-text templates).
 - Supported email types: `welcome`, `booking_confirmed`, `payment_failed`, `booking_cancelled`, `refund_update`, `event_reminder`, `event_rescheduled`, `event_submitted`, `event_approved`, `event_rejected`, `event_cancelled`, `organizer_new_booking`, and `admin_alert`.
 - Celery Beat periodic tasks for worker heartbeat, email outbox dispatch, booking hold expiration, event reminders, pending refund processing, completing ended events, and purging expired OAuth flows, refresh sessions, and old outbox rows.
 
@@ -161,7 +161,7 @@ Versions reflect the project's `requirements.txt` and `frontend/package.json`.
 - **Backend hosting:** Render (FastAPI ASGI service)
 - **Managed PostgreSQL:** Supabase
 - **Managed Redis:** Upstash (with TLS support via `REDIS_SSL=true`)
-- **External services (optional):** Razorpay (payments and webhooks), Google OpenID Connect (authentication), SMTP server (transactional emails)
+- **External services (optional):** Razorpay (payments and webhooks), Google OpenID Connect (authentication), Brevo or any SMTP server (transactional emails)
 
 ### Testing
 - **Backend:** `pytest` (`9.2.0`), HTTPX `TestClient`, `zxing-cpp` (`3.2.2`) for decoding generated QR codes, `pypdf` (`7.4.2`) for verifying generated ticket PDFs.
@@ -190,7 +190,8 @@ flowchart LR
     Beat["Celery Beat (Optional)"] -.->|"Schedule"| Redis
     Worker["Celery Worker (Optional)"] -.->|"Consume Jobs"| Redis
     Worker -.-> DB
-    Worker -.->|"SMTP (Optional)"| SMTP["SMTP Server"]
+    Worker -.->|"SMTP or Brevo API (Optional)"| SMTP["Email Provider"]
+    API -.->|"Email loop (EMAIL_DISPATCH_IN_API)"| SMTP
     Worker -.-> Razorpay
 ```
 
@@ -642,19 +643,43 @@ All four Google variables must be set together to enable Google authentication (
 | `GOOGLE_FRONTEND_CALLBACK_URL` | unset | Frontend callback URL (e.g., `http://localhost:5173/auth/google/callback`) |
 | `GOOGLE_OAUTH_TIMEOUT_SECONDS` | `10.0` | HTTP timeout for token exchange and JWKS fetch |
 
-### Email / SMTP (Optional — disabled by default)
+### Email (Optional — disabled by default)
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `EMAIL_ENABLED` | `false` | Enables outbound SMTP email dispatch |
+| `EMAIL_ENABLED` | `false` | Enables outbound email |
+| `EMAIL_PROVIDER` | `smtp` | `smtp`, or `brevo_api` to send over HTTPS |
+| `BREVO_API_KEY` | unset | Brevo API key (`xkeysib-...`); required for `brevo_api` |
+| `EMAIL_DISPATCH_IN_API` | `false` | The API process sends queued emails every 15 seconds (no Celery needed) |
 | `SMTP_HOST` | `localhost` | SMTP server host |
 | `SMTP_PORT` | `1025` | SMTP server port |
 | `SMTP_SECURITY` | `none` | `none`, `starttls`, or `ssl` (must be `starttls`/`ssl` in prod or remote auth) |
 | `SMTP_USERNAME` | unset | SMTP username (must pair with `SMTP_PASSWORD`) |
 | `SMTP_PASSWORD` | unset | SMTP password |
-| `SMTP_TIMEOUT_SECONDS` | `10.0` | SMTP connection timeout |
-| `EMAIL_FROM_ADDRESS` | `no-reply@eventora.example.com` | Sender email address |
+| `SMTP_TIMEOUT_SECONDS` | `10.0` | Send timeout (used by both providers) |
+| `EMAIL_FROM_ADDRESS` | `no-reply@eventora.example.com` | Sender address (must be a verified sender in Brevo) |
 | `EMAIL_FROM_NAME` | `Eventora` | Sender display name |
+
+The `SMTP_HOST`, port, security and credential settings apply only when `EMAIL_PROVIDER=smtp`.
+
+#### Brevo Setup
+
+1. Create a Brevo account and add a sender under **Senders, Domains & Dedicated IPs**, then verify it. Authenticating your own domain is recommended for production.
+2. Create an API key under **Settings → SMTP & API**.
+3. Set in `.env` (never commit the key):
+
+```dotenv
+EMAIL_ENABLED=true
+EMAIL_PROVIDER=brevo_api
+BREVO_API_KEY=your-brevo-api-key
+EMAIL_FROM_ADDRESS=your-verified-sender@yourdomain.com
+EMAIL_FROM_NAME=Eventora
+EMAIL_DISPATCH_IN_API=true
+```
+
+4. Send a test message: `python -m scripts.send_test_email you@yourdomain.com`
+
+`Sent` means Brevo accepted the request. Confirm delivery under **Transactional → Logs**. If requests from your server return HTTP 401, check the key and Brevo's **Security → Authorised IPs** setting.
 
 ### Security, CORS, Proxy & Rate Limits
 
@@ -758,7 +783,7 @@ Run from the repository root with `.venv` activated:
 - `python -m scripts.check_inventory` — verify ticket inventory consistency
 - `python -m scripts.backfill_tickets` — backfill tickets if needed
 - `python -m scripts.check_razorpay` — test Razorpay connectivity
-- `python -m scripts.send_test_email` — test SMTP configuration
+- `python -m scripts.send_test_email <recipient>` — test the configured email provider
 - `python -m scripts.send_test_webhook` — send a local signed test webhook
 
 ---
@@ -844,7 +869,8 @@ flowchart TB
 ### Free-Tier Considerations
 - **Cold starts / sleep:** Free web service tiers on Render may sleep after inactivity, adding latency on the first request.
 - **Ephemeral filesystem:** Uploaded event banners are currently stored on local disk (`uploads/event_banners/`). On platforms with ephemeral filesystems, locally uploaded banners do not persist across container restarts or redeploys; external HTTPS banner URLs remain unaffected.
-- **Background workers:** No Render blueprint (`render.yaml`) or separate Celery worker/beat deployment manifest is included in this repository. Without a continuously running Celery worker and Beat scheduler, periodic jobs (hold expiration sweeps, event completion, reminders, email outbox dispatch, and token/flow purging) will not run automatically. Pending refunds also execute via FastAPI `BackgroundTasks` on cancel/webhook/verify requests.
+- **Background workers:** No Render blueprint or Celery worker/beat deployment is included. With `EMAIL_DISPATCH_IN_API=true` the API sends queued emails while it is awake. Hold expiration sweeps, event completion, reminders and token/flow purging still need Celery worker and Beat. Expired holds are also released when a new booking is attempted for the same ticket type. Pending refunds also execute via FastAPI `BackgroundTasks` on cancel/webhook/verify requests.
+- **SMTP ports:** Free Render web services block outbound SMTP ports 25, 465 and 587, so use `EMAIL_PROVIDER=brevo_api`.
 - **Redis database indexing & TLS:** Upstash Redis requires `REDIS_SSL=true` (supported in `app/core/config.py` and `app/core/redis_client.py` with `ssl_cert_reqs=required` for Celery broker URLs). Confirm database index support (`REDIS_DB=0`, `CELERY_REDIS_DB`) with your Redis provider plan.
 
 ---
@@ -869,7 +895,7 @@ Set the following production environment variables (using real generated/provide
 - Optional integrations as needed:
   - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` (all three must be set together in production, or all unset)
   - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `GOOGLE_FRONTEND_CALLBACK_URL` (all four together, HTTPS required)
-  - `EMAIL_ENABLED=true` with `SMTP_SECURITY=starttls` or `ssl` plus SMTP credentials
+  - `EMAIL_ENABLED=true`, `EMAIL_PROVIDER=brevo_api`, `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME` and `EMAIL_DISPATCH_IN_API=true`
 
 Run `alembic upgrade head` against the target database before serving traffic.
 
