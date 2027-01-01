@@ -129,6 +129,11 @@ def cancel_booking(booking_id: PathId, customer: CustomerUser, db: DbSession, ba
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
     except InvalidBookingTransitionError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except booking_service.TicketAlreadyUsedError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A ticket from this booking has already been used; it can no longer be cancelled",
+        )
     except booking_service.CancellationWindowClosedError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

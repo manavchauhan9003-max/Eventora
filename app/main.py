@@ -8,7 +8,7 @@ from app.core.config import get_settings
 from app.core.error_handlers import register_error_handlers
 from app.core.security import load_common_passwords
 from app.database.session import SessionLocal
-from app.services import notification_service
+from app.services import booking_service, notification_service
 from app.routers import admin, admin_events, auth, categories, events, google_auth, system, ticket_type, bookings, payments, webhooks, admin_refunds, tickets, ticket_scan,event_tickets,admin_tickets,organizer_analytics, admin_analytics,admin_system
 from app.core.cors import configure_cors
 
@@ -25,8 +25,17 @@ configure_logging()
 EMAIL_DISPATCH_SECONDS = 15
 
 
+def _release_expired_holds() -> None:
+    with SessionLocal() as db:
+        booking_service.expire_stale_bookings(db)
+
+
 async def _dispatch_emails() -> None:
     while True:
+        try:
+            await asyncio.to_thread(_release_expired_holds)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Hold expiry failed (%s)", type(exc).__name__)
         try:
             await asyncio.to_thread(notification_service.dispatch_due, SessionLocal)
         except Exception as exc:  # keep the loop alive; the next round retries

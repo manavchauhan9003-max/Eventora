@@ -8,7 +8,7 @@ from app.models.event import Event, EventStatus
 from app.models.payment import Refund, RefundReason
 from app.models.ticket_type import TicketType
 from app.models.user import User
-from app.repositories import booking_repository, event_repository, ticket_type_repository, payment_repository
+from app.repositories import booking_repository, event_repository, ticket_type_repository, payment_repository, ticket_repository
 from app.schemas.booking import BookingCreate
 from app.utils.reference import generate_booking_reference
 from app.services import notification_service
@@ -61,6 +61,8 @@ class BookingNotFoundError(Exception):
 class CancellationWindowClosedError(Exception):
     """A paid booking can only be cancelled until its event starts."""
 
+class TicketAlreadyUsedError(Exception):
+    """A booking with a checked-in ticket cannot be cancelled by the customer."""
 
 def _queue_refund(db: Session, booking_id: int, reason: RefundReason) -> None:
     """Called inside the booking's locked transaction, so the refund is atomic with the cancel."""
@@ -262,6 +264,8 @@ def cancel_booking(db: Session, customer: User, booking_id: int) -> Booking:
             event = db.get(Event, booking.event_id)
             if event.start_datetime <= now:
                 raise CancellationWindowClosedError
+            if ticket_repository.has_checked_in(db, booking.id):
+                raise TicketAlreadyUsedError
         _apply_transition(booking, BookingStatus.CANCELLED, BookingActor.CUSTOMER, now, ticket_types)
         if was_confirmed:
             _queue_refund(db, booking.id, RefundReason.CUSTOMER_CANCEL)

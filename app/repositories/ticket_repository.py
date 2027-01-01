@@ -55,6 +55,12 @@ def list_for_customer(
     )
     return list(rows), total
 
+def has_checked_in(db: Session, booking_id: int) -> bool:
+    """Locks the booking's tickets first, so a scan running right now cannot slip past."""
+    statuses = db.scalars(
+        select(Ticket.status).where(Ticket.booking_id == booking_id).order_by(Ticket.id).with_for_update()
+    ).all()
+    return TicketStatus.CHECKED_IN in statuses
 
 def cancel_for_booking(db: Session, booking_id: int, now: datetime) -> int:
     """Cancel every ticket of a booking that is not cancelled yet. Returns how many changed.
