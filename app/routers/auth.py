@@ -1,9 +1,9 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 
-from app.database.session import DbSession
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
+from app.database.session import DbSession, SessionLocal
 from app.schemas.auth import (
     RefreshRequest,
     RegisterRequest,
@@ -110,20 +110,25 @@ def set_password(payload: SetPasswordRequest, db: DbSession, current_user: Curre
 
     return {"message": "Password set successfully"}
 
+def _send_password_reset(email: str) -> None:
+    with SessionLocal() as db:
+        auth_service.request_password_reset(db, email)
+
+
 @router.post(
     "/forgot-password",
     status_code=status.HTTP_200_OK,
     dependencies=[limit_by_ip("forgot_password")],
 )
-def forgot_password(payload: ForgotPasswordRequest, db: DbSession):
+def forgot_password(payload: ForgotPasswordRequest, background_tasks: BackgroundTasks):
     """Request a password reset without revealing whether the email exists."""
-    auth_service.request_password_reset(db, payload.email)
+    # Sent after the response, so timing does not reveal whether the account exists.
+    background_tasks.add_task(_send_password_reset, payload.email)
 
     return {
         "message": "If an account exists with this email, "
         "you will receive password reset instructions."
     }
-
 
 @router.post(
     "/reset-password",
