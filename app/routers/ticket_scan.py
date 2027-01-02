@@ -26,6 +26,11 @@ def _rejection(exc: checkin_service.ScanRejectedError) -> HTTPException:
         detail={"code": exc.result.value, "message": str(exc)},
     )
 
+def _not_open(exc: checkin_service.CheckInNotOpenError) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={"code": "not_open_yet", "message": str(exc)},
+    )
 
 def _scan_read(ticket: Ticket, result: str) -> TicketScanRead:
     return TicketScanRead(
@@ -47,6 +52,8 @@ def validate_ticket(payload: TicketScanRequest, staff: OrganizerOrAdminUser, db:
         ticket = checkin_service.validate(db, staff, payload.qr_token, payload.event_id)
     except checkin_service.ScanRejectedError as exc:
         raise _rejection(exc)
+    except checkin_service.CheckInNotOpenError as exc:
+        raise _not_open(exc)
     return _scan_read(ticket, "valid")
 
 
@@ -58,4 +65,6 @@ def check_in_ticket(payload: TicketScanRequest, staff: OrganizerOrAdminUser, db:
         ticket = checkin_service.check_in(db, staff, payload.qr_token, payload.event_id)
     except checkin_service.ScanRejectedError as exc:
         raise _rejection(exc)
+    except checkin_service.CheckInNotOpenError as exc:
+        raise _not_open(exc)
     return _scan_read(ticket, "checked_in")

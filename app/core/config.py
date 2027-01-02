@@ -84,6 +84,7 @@ class Settings(BaseSettings):
 
     # Booking engine
     booking_hold_minutes: int = Field(default=15, ge=1, le=120)
+    checkin_opens_hours_before: int = Field(default=3, ge=0, le=100_000)
     booking_max_items: int = Field(default=5, ge=1, le=20)
     booking_max_quantity_per_item: int = Field(default=10, ge=1, le=100)
 
