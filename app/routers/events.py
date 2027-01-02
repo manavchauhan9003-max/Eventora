@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, Response, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 
 from app.database.session import DbSession
 from app.schemas.common import PathId, PageNumber, PageSize
@@ -78,7 +78,10 @@ def list_events(
 def get_event_banner(filename: str):
     """Serve an uploaded event banner image."""
     path = banner_storage.resolve_banner_path(filename)
-    if path is None:
+    if path is None:    
+        remote_url = banner_storage.public_banner_url(filename)
+        if remote_url:
+            return RedirectResponse(remote_url)
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Banner not found")
     return FileResponse(
         path,

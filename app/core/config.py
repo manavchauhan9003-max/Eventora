@@ -115,8 +115,13 @@ class Settings(BaseSettings):
     email_provider: Literal["smtp", "brevo_api"] = "smtp"
     frontend_base_url: str = "http://localhost:5173"
 
-     # Send queued emails from the API process (for hosts without a Celery worker)
+    # Send queued emails from the API process (for hosts without a Celery worker)
     email_dispatch_in_api: bool = False
+
+    # Banner images in Supabase Storage (local disk when unset)
+    supabase_url: str | None = None
+    supabase_secret_key: SecretStr | None = None
+    supabase_bucket: str = "event-banners"
 
     # SMTP
     smtp_host: str = "localhost"
