@@ -5,7 +5,8 @@ audit row in ONE transaction, so two scanners can never both succeed on the same
 Lock order: this module only ever locks a single ticket row, which is last in the global order
 (ticket types -> booking -> payment -> ticket), so it cannot deadlock with payments or cancellation."""
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from app.core.config import get_settings
 
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -45,6 +46,8 @@ class ScanRejectedError(Exception):
         self.event_id = event_id
         self.record = record  # False for garbage input: nothing worth auditing
 
+class CheckInNotOpenError(Exception):
+    """Too early to admit anyone. The ticket itself is fine, so nothing is logged against it."""
 
 def _now() -> datetime:
     return datetime.now(UTC)
@@ -84,6 +87,9 @@ def _resolve(db: Session, staff: User, raw: str, event_id: int | None, *, lock: 
     problem = _ineligible(ticket, _now())  # time is read AFTER the lock was taken
     if problem is not None:
         raise ScanRejectedError(problem, **ids)
+    hours = get_settings().checkin_opens_hours_before
+    if _now() < ticket.event.start_datetime - timedelta(hours=hours):
+        raise CheckInNotOpenError(f"Check-in opens {hours} hour(s) before the event starts")
     return ticket
 
 

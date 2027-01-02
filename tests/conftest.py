@@ -529,3 +529,8 @@ def make_ticket(clean_db: None, make_booking: Callable[..., Booking]) -> Callabl
             return ticket
 
     return _make
+
+@pytest.fixture(autouse=True)
+def _checkin_always_open(monkeypatch):
+    """Test events start weeks ahead; only the window tests use the real limit."""
+    monkeypatch.setattr(get_settings(), "checkin_opens_hours_before", 100_000)
