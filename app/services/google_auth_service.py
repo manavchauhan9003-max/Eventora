@@ -323,7 +323,8 @@ def _complete_register(
         full_name=full_name,
         email=provider_email,
         hashed_password=None,
-        role=UserRole.CUSTOMER,  # never grant organizer/admin via OAuth
+        role=UserRole.CUSTOMER,
+        email_verified=True,  # Google has already verified this address  # never grant organizer/admin via OAuth
     )
     try:
         user_repository.add(db, user)

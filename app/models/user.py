@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import CheckConstraint, DateTime, Enum, String, func, true
+from sqlalchemy import CheckConstraint, DateTime, Enum, String, func,false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base
@@ -38,6 +38,7 @@ class User(Base):
         server_default=UserRole.CUSTOMER.value,
     )
     is_active: Mapped[bool] = mapped_column(default=True, server_default=true())
+    email_verified: Mapped[bool] = mapped_column(default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

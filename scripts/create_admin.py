@@ -63,6 +63,7 @@ def main() -> int:
                 email=email,
                 hashed_password=hash_password(password),
                 role=UserRole.ADMIN,
+                email_verified=True,  # created by whoever runs the server
             ),
         )
         db.commit()
