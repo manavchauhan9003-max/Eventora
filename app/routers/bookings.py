@@ -63,6 +63,8 @@ def create_booking(
         booking_service.TicketsNotOnSaleError,
     ) as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except booking_service.TooManyPendingBookingsError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except booking_service.InsufficientInventoryError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

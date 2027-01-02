@@ -54,6 +54,11 @@ class InsufficientInventoryError(BookingError):
         super().__init__("Not enough tickets available")
         self.shortages = shortages
 
+class TooManyPendingBookingsError(BookingError):
+    """The customer already holds the maximum number of unpaid bookings for this event."""
+
+
+MAX_PENDING_BOOKINGS_PER_EVENT = 2
 
 class BookingNotFoundError(Exception):
     """Missing, or belongs to another customer (deliberately the same)."""
@@ -140,7 +145,14 @@ def create_booking(db: Session, customer: User, data: BookingCreate) -> Booking:
 
     for _ in range(_REFERENCE_ATTEMPTS):
         try:
+            booking_repository.lock_customer(db, customer_id)
             event_id, ticket_types, now = _lock_and_validate(db, requested, ids)
+            open_holds = booking_repository.count_open_holds(db, customer_id, event_id, now)
+            if open_holds >= MAX_PENDING_BOOKINGS_PER_EVENT:
+                raise TooManyPendingBookingsError(
+                    "You already have unpaid bookings for this event. "
+                    "Pay or cancel one from My Bookings first."
+                )
         except BookingError:
             db.rollback()  # release every lock immediately
             raise

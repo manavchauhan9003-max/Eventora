@@ -1,12 +1,26 @@
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 from datetime import datetime
-
+from app.models.user import User
 from app.models.booking import Booking, BookingItem, BookingStatus
 from app.models.ticket_type import TicketType
 
 _LOAD_ITEMS = selectinload(Booking.items).joinedload(BookingItem.ticket_type)
 
+def lock_customer(db: Session, customer_id: int) -> None:
+    """Makes one customer's booking requests run one at a time (FOR NO KEY UPDATE)."""
+    db.execute(select(User.id).where(User.id == customer_id).with_for_update(key_share=True))
+
+
+def count_open_holds(db: Session, customer_id: int, event_id: int, now: datetime) -> int:
+    return db.scalar(
+        select(func.count(Booking.id)).where(
+            Booking.customer_id == customer_id,
+            Booking.event_id == event_id,
+            Booking.status == BookingStatus.PENDING,
+            Booking.expires_at > now,
+        )
+    )
 
 def add(db: Session, booking: Booking) -> Booking:
     db.add(booking)

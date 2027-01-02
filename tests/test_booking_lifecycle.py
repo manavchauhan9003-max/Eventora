@@ -216,7 +216,8 @@ def test_the_sweeper_never_touches_confirmed_or_cancelled_bookings(client: TestC
     assert state(ticket.id) == (0, 1)
 
 
-def test_the_sweeper_handles_more_holds_than_one_batch(client: TestClient, customer, event, make_ticket_type) -> None:
+def test_the_sweeper_handles_more_holds_than_one_batch(client: TestClient, customer, event, make_ticket_type,monkeypatch) -> None:
+    monkeypatch.setattr("app.services.booking_service.MAX_PENDING_BOOKINGS_PER_EVENT", 100)
     ticket_type = make_ticket_type(event, quantity_total=20)
     booking_ids = [book(client, customer, ticket_type, 1)["id"] for _ in range(5)]
     for booking_id in booking_ids:

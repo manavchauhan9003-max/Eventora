@@ -264,7 +264,8 @@ def test_unknown_and_malformed_booking_ids(client: TestClient, customer) -> None
     assert client.get(f"{API}/bookings/abc", headers=customer.headers).status_code == 422
 
 
-def test_my_bookings_lists_only_my_own_newest_first(client: TestClient, customer, other_customer, general) -> None:
+def test_my_bookings_lists_only_my_own_newest_first(client: TestClient, customer, other_customer, general,monkeypatch) -> None:
+    monkeypatch.setattr("app.services.booking_service.MAX_PENDING_BOOKINGS_PER_EVENT", 100)
     mine = [book(client, customer, (general, 1)).json()["id"] for _ in range(3)]
     book(client, other_customer, (general, 1))
 
@@ -274,7 +275,8 @@ def test_my_bookings_lists_only_my_own_newest_first(client: TestClient, customer
     assert [b["id"] for b in body["items"]] == sorted(mine, reverse=True)
 
 
-def test_my_bookings_paginates(client: TestClient, customer, general) -> None:
+def test_my_bookings_paginates(client: TestClient, customer, general,monkeypatch) -> None:
+    monkeypatch.setattr("app.services.booking_service.MAX_PENDING_BOOKINGS_PER_EVENT", 100)
     for _ in range(5):
         book(client, customer, (general, 1))
 
