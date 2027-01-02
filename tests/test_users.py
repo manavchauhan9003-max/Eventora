@@ -35,6 +35,7 @@ def test_me_returns_the_profile_for_a_valid_token(client: TestClient, login, mak
         "is_active",
         "created_at",
         "has_password",
+        "email_verified",
     }
     assert body["has_password"] is True
 

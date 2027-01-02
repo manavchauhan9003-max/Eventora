@@ -97,7 +97,7 @@ def client(clean_db: None) -> Generator[TestClient, None, None]:
 
 
 @pytest.fixture
-def make_user(clean_db: None) -> Callable[..., User]:
+def make_user(clean_db: None,email_verified: bool = True) -> Callable[..., User]:
     """Insert a user straight into the DB (the API can't create organizers/admins)."""
 
     def _make(
@@ -112,6 +112,7 @@ def make_user(clean_db: None) -> Callable[..., User]:
                 hashed_password=_PASSWORD_HASH,
                 role=UserRole(role),
                 is_active=is_active,
+                email_verified=email_verified
             )
             db.add(user)
             db.commit()

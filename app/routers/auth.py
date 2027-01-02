@@ -13,8 +13,8 @@ from app.schemas.auth import (
     ResetPasswordRequest,
 )
 from app.schemas.user import AuthUserRead, UserRead
-from app.services import auth_service
-
+from app.services import auth_service, email_verification_service
+from app.schemas.auth import VerifyEmailRequest
 from app.dependencies.auth import CurrentUser
 
 from app.dependencies.rate_limit import limit_by_ip, limit_by_user, limit_login
@@ -29,16 +29,37 @@ def _no_store(response: Response) -> None:
 
 
 @router.post("/register",response_model=UserRead,status_code=status.HTTP_201_CREATED,dependencies=[limit_by_ip("register")],)
-def register(payload: RegisterRequest, db: DbSession):
+def register(payload: RegisterRequest, background_tasks: BackgroundTasks, db: DbSession):
     """Create a customer account. Role is always `customer`."""
     try:
-        return auth_service.register_user(db, payload)
+        user = auth_service.register_user(db, payload)
     except auth_service.EmailAlreadyRegisteredError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Email already registered",
         )
+    background_tasks.add_task(email_verification_service.send_verification, user.id)
+    return user
 
+
+@router.post("/verify-email", dependencies=[limit_by_ip("token")])
+def verify_email(payload: VerifyEmailRequest, db: DbSession):
+    """Mark the address as verified, using the token from the emailed link."""
+    try:
+        email_verification_service.verify(db, payload.token)
+    except email_verification_service.InvalidVerificationTokenError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This verification link is invalid or has expired",
+        )
+    return {"message": "Email verified"}
+
+
+@router.post("/resend-verification", dependencies=[limit_by_user("resend_verification")])
+def resend_verification(current_user: CurrentUser, background_tasks: BackgroundTasks):
+    """Send a new link to the logged-in user. Does nothing if already verified."""
+    background_tasks.add_task(email_verification_service.send_verification, current_user.id)
+    return {"message": "Verification email sent if your address is not verified yet"}
 
 @router.post("/login", response_model=TokenResponse)
 def login(

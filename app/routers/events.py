@@ -1,11 +1,11 @@
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, Response, UploadFile, status, Depends
 from fastapi.responses import FileResponse, RedirectResponse
 
 from app.database.session import DbSession
 from app.schemas.common import PathId, PageNumber, PageSize
-from app.dependencies.auth import OptionalUser, OrganizerOrAdminUser, OrganizerUser
+from app.dependencies.auth import OptionalUser, OrganizerOrAdminUser, OrganizerUser, require_verified_email
 from app.models.event import EventStatus
 from app.schemas.common import Page, PathId,MAX_DB_INT
 from app.schemas.event import (
@@ -35,7 +35,12 @@ def _bad_category() -> HTTPException:
     )
 
 
-@router.post("", response_model=EventRead, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=EventRead,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_verified_email)],
+)
 def create_event(payload: EventCreate, organizer: OrganizerUser, db: DbSession):
     """Create a DRAFT event owned by the calling organizer."""
     try:

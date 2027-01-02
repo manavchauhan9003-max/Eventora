@@ -272,7 +272,7 @@ def reset_password(
         raise InvalidPasswordResetTokenError
 
     user.hashed_password = hash_password(password)
-
+    user.email_verified = True  # the reset link reached this inbox
     password_reset_repository.mark_used(token, now)
 
     password_reset_repository.invalidate_active_for_user(

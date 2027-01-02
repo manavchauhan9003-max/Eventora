@@ -166,6 +166,7 @@ class Settings(BaseSettings):
     rate_limit_webhook_invalid: str = "30/60"  # badly signed webhooks only
     rate_limit_forgot_password: str = "5/3600"
     rate_limit_reset_password: str = "10/3600"
+    rate_limit_resend_verification: str = "3/3600"  # per user
 
     # Reverse-proxy IP addresses or CIDR networks allowed to supply X-Forwarded-For.
     # Empty (default) = trust NO forwarded headers at the app layer.
@@ -310,6 +311,7 @@ class Settings(BaseSettings):
         "rate_limit_booking", "rate_limit_payment", "rate_limit_scan",
         "rate_limit_webhook_invalid","rate_limit_forgot_password",
         "rate_limit_reset_password",
+        "rate_limit_resend_verification",
     )
     @classmethod
     def _check_rate_limit(cls, value: str) -> str:

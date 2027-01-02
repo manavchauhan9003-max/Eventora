@@ -7,6 +7,7 @@ from app.core.security import TokenError, TokenExpiredError, decode_access_token
 from app.database.session import DbSession
 from app.models.user import User
 from app.repositories import user_repository
+from app.core.config import get_settings
 
 from collections.abc import Callable  # put this with the other imports at the top
 from app.models.user import User, UserRole  # replace the existing `from app.models.user import User` line
@@ -53,6 +54,13 @@ def get_current_user(
 
 # Use in endpoints: def endpoint(current_user: CurrentUser)
 CurrentUser = Annotated[User, Depends(get_current_user)]
+def require_verified_email(current_user: CurrentUser) -> None:
+    """Only enforced when email is on: otherwise nobody could ever receive the link."""
+    if get_settings().email_enabled and not current_user.email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify your email address first. Check your inbox or resend the link from your profile.",
+        )
 
 def require_role(*allowed_roles: UserRole | str) -> Callable[..., User]:
     """Build a dependency that admits only users whose DB role is in `allowed_roles`."""

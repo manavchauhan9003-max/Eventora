@@ -86,3 +86,10 @@ class ResetPasswordRequest(BaseModel):
     def _check_password(cls, value: str) -> str:
         validate_password_strength(value)
         return value
+
+class VerifyEmailRequest(BaseModel):
+    """The token from a verification link."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    token: str = Field(min_length=10, max_length=1000)

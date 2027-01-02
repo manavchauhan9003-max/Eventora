@@ -21,6 +21,7 @@ class AuthUserRead(UserRead):
     """Authenticated profile with safe password-setup status."""
 
     has_password: bool
+    email_verified: bool
 
 
 class RoleUpdate(BaseModel):
